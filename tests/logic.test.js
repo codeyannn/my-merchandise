@@ -1,0 +1,211 @@
+/**
+ * logic.test.js
+ * Deterministic Node.js unit tests for PreOrderMerchApp pure domain logic (Logic.gs).
+ */
+
+const assert = require('assert');
+const {
+  STATUS_HOLDS_QUOTA,
+  formatRupiah,
+  sanitizeSpreadsheetFormula,
+  escapeCsvCell,
+  isValidIndonesianWhatsApp,
+  isValidEmail,
+  validateOrderTransition,
+  calculateVariantAvailableQuota,
+  allocateUniqueOrderCode,
+  computeCrc16Ccitt,
+  generateDynamicQrisPayload,
+  validateCheckoutPayload,
+  verifyDkimHeader,
+  parseBankEmail,
+  matchBankMutation
+} = require('../apps-script/Logic.gs');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log('  PASS:', name);
+    passed++;
+  } catch (err) {
+    console.error('  FAIL:', name, '-', err.message);
+    failed++;
+  }
+}
+
+console.log('Running PreOrderMerchApp Logic.gs unit tests...\n');
+
+test('Stock=1 race condition: serial checkouts grant 1 and reject 1 with QUOTA_EXCEEDED', () => {
+  const variants = [{ variant_id: 'VAR-1', quota: 1, price: 135000 }];
+  const orders = [];
+  const orderItems = [];
+
+  function attemptSerializedCheckout(orderId) {
+    const availMap = calculateVariantAvailableQuota(variants, orders, orderItems, STATUS_HOLDS_QUOTA);
+    if (availMap['VAR-1'].available < 1) {
+      return { ok: false, code: 'QUOTA_EXCEEDED' };
+    }
+    orders.push({ order_id: orderId, status: 'PENDING_PAYMENT' });
+    orderItems.push({ order_id: orderId, variant_id: 'VAR-1', qty: 1 });
+    return { ok: true, order_id: orderId };
+  }
+
+  const buyerA = attemptSerializedCheckout('ORD-001');
+  const buyerB = attemptSerializedCheckout('ORD-002');
+  const finalAvail = calculateVariantAvailableQuota(variants, orders, orderItems, STATUS_HOLDS_QUOTA);
+
+  assert.strictEqual(buyerA.ok, true);
+  assert.strictEqual(buyerB.ok, false);
+  assert.strictEqual(buyerB.code, 'QUOTA_EXCEEDED');
+  assert.strictEqual(finalAvail['VAR-1'].available, 0);
+});
+
+test('Quota release when order transitions to EXPIRED, CANCELLED, or REFUNDED', () => {
+  const variants = [{ variant_id: 'VAR-1', quota: 2 }];
+  const orders = [
+    { order_id: 'ORD-1', status: 'PENDING_PAYMENT' },
+    { order_id: 'ORD-2', status: 'EXPIRED' },
+    { order_id: 'ORD-3', status: 'CANCELLED' }
+  ];
+  const orderItems = [
+    { order_id: 'ORD-1', variant_id: 'VAR-1', qty: 1 },
+    { order_id: 'ORD-2', variant_id: 'VAR-1', qty: 1 },
+    { order_id: 'ORD-3', variant_id: 'VAR-1', qty: 1 }
+  ];
+  const avail = calculateVariantAvailableQuota(variants, orders, orderItems, STATUS_HOLDS_QUOTA);
+  assert.strictEqual(avail['VAR-1'].held_qty, 1);
+  assert.strictEqual(avail['VAR-1'].available, 1);
+});
+
+test('Unique code allocation 1..999 avoids collision and throws UNIQUE_CODE_EXHAUSTED when full', () => {
+  const first = allocateUniqueOrderCode(150000, [], 1, 999);
+  assert.strictEqual(first.unique_code, 1);
+  assert.strictEqual(first.expected_amount, 150001);
+
+  const second = allocateUniqueOrderCode(150000, [150001, 150002], 1, 999);
+  assert.strictEqual(second.unique_code, 3);
+  assert.strictEqual(second.expected_amount, 150003);
+
+  const allTaken = [];
+  for (let i = 1; i <= 999; i++) allTaken.push(150000 + i);
+  assert.throws(
+    () => allocateUniqueOrderCode(150000, allTaken, 1, 999),
+    /UNIQUE_CODE_EXHAUSTED/
+  );
+});
+
+test('generateDynamicQrisPayload sets 010212, Tag 54 expected_amount, and valid CRC-16/CCITT-FALSE', () => {
+  const sampleStatic =
+    '00020101021126570011ID.DANA.WWW011893600915000000000102150000000000000010303UMI51440014ID.CO.QRIS.WWW0215ID00000000000010303UMI5204839853033605802ID5919OFFICIAL MERCH EVENT6007BANDUNG6105401546304ABCD';
+  const dyn = generateDynamicQrisPayload(sampleStatic, 150007);
+  assert.ok(dyn.includes('010212'), 'Point of Initiation must be dynamic (010212)');
+  assert.ok(dyn.includes('54061500075802ID'), 'Tag 54 must lock exact 150007 before 5802ID');
+  assert.strictEqual(dyn.slice(-4), computeCrc16Ccitt(dyn.slice(0, -4)));
+});
+
+test('validateCheckoutPayload enforces PO window, WA/email/consent, pickup address, and server-side prices', () => {
+  const now = new Date('2026-12-01T10:00:00Z');
+  const campaign = {
+    status: 'ACTIVE',
+    start_at: '2026-11-30T00:00:00Z',
+    end_at: '2026-12-10T00:00:00Z'
+  };
+  const zonesById = {
+    'ZON-01': { zone_id: 'ZON-01', pickup_flag: false, flat_fee: 15000, is_active: true },
+    'ZON-04': { zone_id: 'ZON-04', pickup_flag: true, flat_fee: 0, is_active: true }
+  };
+  const variantsById = {
+    'VAR-1': { variant_id: 'VAR-1', price: 135000 }
+  };
+
+  assert.strictEqual(
+    validateCheckoutPayload(
+      { customer: { full_name: 'Rina', whatsapp: '081234567890', email: 'rina@upi.edu', address: 'Jl Setiabudhi 229' }, zone_id: 'ZON-01', items: [{ variant_id: 'VAR-1', qty: 1 }], consent_pdp: false },
+      campaign, zonesById, variantsById, now
+    ).ok,
+    false
+  );
+
+  assert.strictEqual(
+    validateCheckoutPayload(
+      { customer: { full_name: 'Rina', whatsapp: '12345', email: 'rina@upi.edu', address: 'Jl Setiabudhi 229' }, zone_id: 'ZON-01', items: [{ variant_id: 'VAR-1', qty: 1 }], consent_pdp: true },
+      campaign, zonesById, variantsById, now
+    ).ok,
+    false
+  );
+
+  const okPickup = validateCheckoutPayload(
+    { customer: { full_name: '=SUM(A1)', whatsapp: '081234567890', email: 'rina@upi.edu', address: '' }, zone_id: 'ZON-04', items: [{ variant_id: 'VAR-1', qty: 2 }], consent_pdp: true },
+    campaign, zonesById, variantsById, now
+  );
+  assert.strictEqual(okPickup.ok, true);
+  assert.strictEqual(okPickup.value.subtotal, 270000);
+  assert.strictEqual(okPickup.value.shipping_fee, 0);
+  assert.strictEqual(okPickup.value.customer.full_name, "'=SUM(A1)");
+
+  const closedPo = validateCheckoutPayload(
+    { customer: { full_name: 'Rina', whatsapp: '081234567890', email: 'rina@upi.edu', address: '' }, zone_id: 'ZON-04', items: [{ variant_id: 'VAR-1', qty: 1 }], consent_pdp: true },
+    campaign, zonesById, variantsById, new Date('2026-12-20T00:00:00Z')
+  );
+  assert.strictEqual(closedPo.ok, false);
+  assert.ok(closedPo.error.includes('PO_CLOSED'));
+});
+
+test('DKIM verification, bank email parser, and 6-branch reconciliation matcher', () => {
+  const passRes = verifyDkimHeader(
+    'mx.google.com; dkim=pass header.i=@alerts.shopeepay.co.id header.d=shopeepay.co.id',
+    'ShopeePay <alerts@shopeepay.co.id>',
+    ['shopeepay.co.id', 'seabank.co.id'],
+    false
+  );
+  assert.strictEqual(passRes.valid, true);
+  assert.strictEqual(passRes.is_test, false);
+
+  const spoofRes = verifyDkimHeader(
+    'mx.google.com; dkim=fail header.d=evil.com',
+    'Fake <alerts@evil.com>',
+    ['shopeepay.co.id'],
+    false
+  );
+  assert.strictEqual(spoofRes.valid, false);
+
+  const testSenderRes = verifyDkimHeader('', 'tester@gmail.com', ['shopeepay.co.id'], true);
+  assert.strictEqual(testSenderRes.valid, true);
+  assert.strictEqual(testSenderRes.is_test, true);
+
+  assert.strictEqual(parseBankEmail('Top Up e-Wallet', 'Transfer Dari Budi Jumlah IDR 50.000'), null);
+  const parsed = parseBankEmail('Pembayaran QRIS Masuk', 'Transfer Dari SITI AMINAH Jumlah Rp 150.001 pada 2026-12-01T10:15:00Z');
+  assert.strictEqual(parsed.amount, 150001);
+  assert.strictEqual(parsed.sender_name, 'SITI AMINAH');
+
+  const orders = [
+    { order_id: 'ORD-1', expected_amount: 150001, status: 'PENDING_PAYMENT', expires_at: '2026-12-01T11:00:00Z' },
+    { order_id: 'ORD-2', expected_amount: 150002, status: 'EXPIRED', expires_at: '2026-12-01T09:00:00Z' },
+    { order_id: 'ORD-3', expected_amount: 150003, status: 'PAID', expires_at: '2026-12-01T11:00:00Z' }
+  ];
+
+  assert.strictEqual(matchBankMutation({ dkim_valid: false, amount: 150001 }, orders).match_status, 'REJECTED_SPOOF');
+  assert.strictEqual(matchBankMutation({ dkim_valid: true, amount: 150001, txn_time: '2026-12-01T10:30:00Z' }, orders).match_status, 'MATCHED');
+  assert.strictEqual(matchBankMutation({ dkim_valid: true, amount: 150001, txn_time: '2026-12-01T12:00:00Z' }, orders).match_status, 'LATE_PAYMENT');
+  assert.strictEqual(matchBankMutation({ dkim_valid: true, amount: 150002, txn_time: '2026-12-01T10:30:00Z' }, orders).match_status, 'LATE_PAYMENT');
+  assert.strictEqual(matchBankMutation({ dkim_valid: true, amount: 150003, txn_time: '2026-12-01T10:30:00Z' }, orders).match_status, 'DUPLICATE_PAYMENT');
+  assert.strictEqual(matchBankMutation({ dkim_valid: true, amount: 199999, txn_time: '2026-12-01T10:30:00Z' }, orders).match_status, 'UNMATCHED');
+});
+
+test('State machine transitions & formatting/sanitization helpers', () => {
+  assert.strictEqual(validateOrderTransition('PENDING_PAYMENT', 'PAID').ok, true);
+  assert.strictEqual(validateOrderTransition('PENDING_PAYMENT', 'SHIPPED').ok, false);
+  assert.strictEqual(validateOrderTransition('READY', 'PICKED_UP').ok, true);
+  assert.strictEqual(validateOrderTransition('CANCELLED', 'PAID').ok, false);
+  assert.strictEqual(formatRupiah(150001), 'Rp 150.001');
+  assert.strictEqual(sanitizeSpreadsheetFormula('@cmd'), "'@cmd");
+  assert.strictEqual(escapeCsvCell('=1+1'), '"\'=1+1"');
+  assert.strictEqual(isValidIndonesianWhatsApp('08123456789'), true);
+  assert.strictEqual(isValidEmail('buyer@upi.edu'), true);
+});
+
+console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);
+if (failed > 0) process.exit(1);

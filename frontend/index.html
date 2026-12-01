@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Katalog Pre-Order Merchandise | MERCH PO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <a href="#mainContent" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="index.html" class="brand-link">
+        <span class="brand-wordmark">MERCH PO</span>
+        <span class="brand-sub">Official Event Store</span>
+      </a>
+      <button type="button" id="navToggleBtn" class="nav-toggle" aria-expanded="false" aria-controls="siteNav">
+        Menu
+      </button>
+      <nav id="siteNav" class="site-nav" aria-label="Navigasi utama">
+        <a href="index.html" class="nav-link active" aria-current="page">Katalog PO</a>
+        <a href="checkout.html" class="nav-link">Checkout</a>
+        <a href="order.html" class="nav-link">Lacak Pesanan</a>
+        <a href="admin.html" class="nav-link">Portal Admin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="mainContent" class="container">
+    <!-- Campaign Info Window -->
+    <section class="campaign-banner" aria-labelledby="campaignTitle">
+      <div class="win-bar">
+        <h2 class="win-title">KAMPANYE PRE-ORDER AKTIF</h2>
+        <span id="campaignStatusBadge" class="badge badge-info">Memuat status...</span>
+      </div>
+      <div class="win-body campaign-banner-grid">
+        <div>
+          <h1 id="campaignTitle" class="hero-h1">Official Merch Event Pre-Order</h1>
+          <p class="hero-desc">
+            Pemesanan langsung tanpa akun. Kuota tiap varian dikunci saat checkout berhasil, lalu diverifikasi otomatis melalui QRIS Dinamis ShopeePay Merchant dan mutasi email.
+          </p>
+        </div>
+        <div class="campaign-meta-box">
+          <div><strong>Periode PO:</strong> <span id="campaignPeriodText" class="mono">Memuat jadwal...</span></div>
+          <div style="margin-top: 6px;"><strong>Pembayaran:</strong> <span id="campaignPaymentText">QRIS Dinamis ShopeePay Merchant</span></div>
+          <div style="margin-top: 6px;"><strong>Batas Bayar:</strong> <span id="campaignWindowText" class="mono">60 menit</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Storefront Split: Catalog Grid + Cart Panel -->
+    <div class="store-layout">
+      <section aria-labelledby="catalogHeading">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+          <h2 id="catalogHeading" class="win-title" style="font-size: 1rem;">DAFTAR PRODUK &amp; KUOTA VARIAN</h2>
+          <button type="button" id="btnRefreshCatalog" class="btn btn-secondary btn-sm">Muat Ulang Stok</button>
+        </div>
+
+        <div id="catalogStateBox" class="state-box" role="status">
+          Memuat katalog merchandise dan sisa kuota terkini...
+        </div>
+
+        <div id="productGrid" class="product-grid" hidden></div>
+      </section>
+
+      <aside class="win-card elevated sticky-panel" aria-labelledby="cartHeading">
+        <div class="win-bar">
+          <h2 id="cartHeading" class="win-title">KERANJANG BELANJA</h2>
+          <span id="cartCountBadge" class="badge badge-info mono">0 item</span>
+        </div>
+        <div class="win-body">
+          <div id="cartEmptyBox" class="state-box">
+            Keranjang masih kosong. Pilih varian produk di sebelah kiri lalu tekan Tambah ke Keranjang.
+          </div>
+          <div id="cartItemsList" hidden></div>
+          <div id="cartSummaryBox" hidden style="margin-top: 14px; padding-top: 12px; border-top: 2px solid var(--border-primary);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <strong>Subtotal Barang</strong>
+              <span id="cartSubtotalText" class="mono" style="font-size: 1.1rem; font-weight: 700;">Rp 0</span>
+            </div>
+            <p class="form-hint" style="margin-bottom: 12px;">
+              Ongkir datar dan kode unik pembayaran (Rp 1 sampai Rp 999) dihitung di halaman checkout.
+            </p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <a href="checkout.html" id="btnGoCheckout" class="btn btn-primary" style="flex: 1;">Lanjut ke Checkout</a>
+              <button type="button" id="btnClearCart" class="btn btn-secondary">Kosongkan</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>MERCH PO</strong> Official Event Store</span>
+      <span>Tata Kelola Data &amp; Verifikasi DKIM (UU PDP No. 27/2022)</span>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/assets.js"></script>
+  <script src="js/catalog.js"></script>
+</body>
+</html>

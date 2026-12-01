@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Checkout Pemesanan | MERCH PO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <a href="#mainContent" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="index.html" class="brand-link">
+        <span class="brand-wordmark">MERCH PO</span>
+        <span class="brand-sub">Official Event Store</span>
+      </a>
+      <button type="button" id="navToggleBtn" class="nav-toggle" aria-expanded="false" aria-controls="siteNav">
+        Menu
+      </button>
+      <nav id="siteNav" class="site-nav" aria-label="Navigasi utama">
+        <a href="index.html" class="nav-link">Katalog PO</a>
+        <a href="checkout.html" class="nav-link active" aria-current="page">Checkout</a>
+        <a href="order.html" class="nav-link">Lacak Pesanan</a>
+        <a href="admin.html" class="nav-link">Portal Admin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="mainContent" class="container">
+    <h1 class="hero-h1" style="margin-bottom: 18px;">Checkout Pre-Order</h1>
+
+    <div id="checkoutEmptyBox" class="state-box" hidden>
+      <div>Keranjang belanja kamu masih kosong.</div>
+      <div style="margin-top: 12px;">
+        <a href="index.html" class="btn btn-primary">Kembali ke Katalog</a>
+      </div>
+    </div>
+
+    <div id="checkoutLayout" class="store-layout">
+      <section class="win-card elevated" aria-labelledby="buyerFormHeading">
+        <div class="win-bar">
+          <h2 id="buyerFormHeading" class="win-title">DATA PEMBELI &amp; PENGIRIMAN</h2>
+        </div>
+        <div class="win-body">
+          <form id="checkoutForm" novalidate>
+            <div class="form-group">
+              <label for="buyerName" class="form-label">Nama Lengkap</label>
+              <input id="buyerName" type="text" class="form-control" placeholder="Nama lengkap penerima" required>
+            </div>
+
+            <div class="two-col">
+              <div class="form-group">
+                <label for="buyerWa" class="form-label">Nomor WhatsApp</label>
+                <input id="buyerWa" type="tel" class="form-control mono" placeholder="081234567890" required>
+                <div class="form-hint">Format Indonesia aktif (awalan 08 atau 628).</div>
+              </div>
+              <div class="form-group">
+                <label for="buyerEmail" class="form-label">Alamat Email</label>
+                <input id="buyerEmail" type="email" class="form-control" placeholder="email@example.com" required>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="zoneSelect" class="form-label">Metode Pengiriman / Zona Ongkir</label>
+              <select id="zoneSelect" class="form-control" required>
+                <option value="">Memuat zona pengiriman...</option>
+              </select>
+            </div>
+
+            <div id="addressGroup" class="form-group">
+              <label for="buyerAddress" class="form-label">Alamat Pengiriman Lengkap</label>
+              <textarea id="buyerAddress" class="form-control" rows="3" placeholder="Jalan, nomor rumah, kecamatan, kota, dan kode pos"></textarea>
+            </div>
+
+            <div class="form-group" style="background: var(--bg-recessed); padding: 12px; border: 2px solid var(--border-primary); border-radius: var(--radius-win);">
+              <label for="consentCheck" style="display: flex; align-items: flex-start; gap: 10px; font-size: 0.875rem;">
+                <input id="consentCheck" type="checkbox" style="min-width: 20px; min-height: 20px; margin-top: 2px;">
+                <span>Saya menyetujui pemrosesan data nama, WhatsApp, email, dan alamat untuk keperluan pemenuhan pre-order sesuai <strong>UU PDP No. 27/2022</strong>.</span>
+              </label>
+            </div>
+
+            <div id="checkoutErrorBox" class="form-error" role="alert" hidden></div>
+
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px;">
+              <button type="submit" id="btnSubmitOrder" class="btn btn-primary" style="flex: 1;">
+                Buat Pesanan &amp; Tampilkan QRIS
+              </button>
+              <a href="index.html" class="btn btn-secondary">Ubah Keranjang</a>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <aside class="win-card sticky-panel" aria-labelledby="summaryHeading">
+        <div class="win-bar">
+          <h2 id="summaryHeading" class="win-title">RINGKASAN TAGIHAN</h2>
+        </div>
+        <div class="win-body">
+          <div id="checkoutItemsList"></div>
+          <div style="margin-top: 14px; padding-top: 12px; border-top: 2px solid var(--border-primary); font-size: 0.9rem;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+              <span>Subtotal Barang</span>
+              <span id="sumSubtotal" class="mono">Rp 0</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+              <span>Ongkos Kirim</span>
+              <span id="sumShipping" class="mono">Rp 0</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; color: var(--ink-secondary); margin-bottom: 10px;">
+              <span>Kode Unik (Rp 1 sampai Rp 999)</span>
+              <span class="mono">Otomatis di QRIS</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 1.05rem; font-weight: 700; padding-top: 8px; border-top: 2px dashed var(--border-muted);">
+              <span>Estimasi Dasar</span>
+              <span id="sumEstimated" class="mono">Rp 0</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>MERCH PO</strong> Official Event Store</span>
+      <span>Pembayaran QRIS Dinamis ShopeePay Merchant</span>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/checkout.js"></script>
+</body>
+</html>

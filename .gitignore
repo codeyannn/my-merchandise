@@ -1,0 +1,15 @@
+# Local secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Node / Netlify / OS artifacts
+node_modules/
+.netlify/
+.DS_Store
+Thumbs.db
+*.log

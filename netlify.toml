@@ -1,0 +1,8 @@
+# Netlify Configuration for PreOrderMerchApp
+[build]
+  publish = "frontend"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

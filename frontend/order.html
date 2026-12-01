@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Status Pesanan &amp; QRIS | MERCH PO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+</head>
+<body>
+  <a href="#mainContent" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="index.html" class="brand-link">
+        <span class="brand-wordmark">MERCH PO</span>
+        <span class="brand-sub">Official Event Store</span>
+      </a>
+      <button type="button" id="navToggleBtn" class="nav-toggle" aria-expanded="false" aria-controls="siteNav">
+        Menu
+      </button>
+      <nav id="siteNav" class="site-nav" aria-label="Navigasi utama">
+        <a href="index.html" class="nav-link">Katalog PO</a>
+        <a href="checkout.html" class="nav-link">Checkout</a>
+        <a href="order.html" class="nav-link active" aria-current="page">Lacak Pesanan</a>
+        <a href="admin.html" class="nav-link">Portal Admin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="mainContent" class="container">
+    <h1 class="hero-h1" style="margin-bottom: 18px;">Instruksi QRIS &amp; Pelacakan Pesanan</h1>
+
+    <!-- Manual Lookup Form (POST body, no token in query string) -->
+    <section class="win-card" style="margin-bottom: 20px;" aria-labelledby="lookupHeading">
+      <div class="win-bar">
+        <h2 id="lookupHeading" class="win-title">CARI PESANAN DENGAN TOKEN PRIBADI</h2>
+      </div>
+      <div class="win-body">
+        <form id="orderLookupForm" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+          <div style="flex: 1; min-width: 170px;">
+            <label for="lookupOrderId" class="form-label">ID Pesanan</label>
+            <input id="lookupOrderId" type="text" class="form-control mono" placeholder="ORD-XXXXXXXX" required>
+          </div>
+          <div style="flex: 2; min-width: 240px;">
+            <label for="lookupToken" class="form-label">Token Akses (64 Karakter)</label>
+            <input id="lookupToken" type="password" class="form-control mono" placeholder="Tempel token akses pesanan" required>
+          </div>
+          <button type="submit" class="btn btn-primary">Lihat Status</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="orderStateBox" class="state-box" hidden></div>
+
+    <div id="orderDetailSection" hidden class="two-col">
+      <!-- Left: Payment / QRIS Window -->
+      <section class="win-card elevated" aria-labelledby="payWinTitle">
+        <div class="win-bar">
+          <h2 id="payWinTitle" class="win-title">PEMBAYARAN QRIS DINAMIS</h2>
+          <span id="orderStatusBadge" class="badge badge-warn">-</span>
+        </div>
+        <div class="win-body">
+          <div id="qrisActivePanel" style="text-align: center;">
+            <p style="font-size: 0.9rem; margin-top: 0;">
+              Pindai kode QRIS di bawah menggunakan GoPay, DANA, OVO, SeaBank, atau m-Banking. Nominal unik sudah terisi otomatis.
+            </p>
+            <div class="qris-box">
+              <div id="qrisCanvas"></div>
+            </div>
+            <div style="margin-top: 12px;">
+              <div style="font-size: 0.85rem; color: var(--ink-secondary);">Total Persis yang Harus Dibayar</div>
+              <div id="orderExpectedAmount" class="mono" style="font-size: 1.5rem; font-weight: 700;">Rp 0</div>
+              <div id="orderCountdown" class="mono badge badge-warn" style="margin-top: 6px;">Sisa waktu: 60:00</div>
+            </div>
+            <p id="qrisNoticeText" class="form-hint" style="margin-top: 10px;"></p>
+          </div>
+
+          <div id="qrisClosedPanel" class="state-box" hidden></div>
+
+          <div style="margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--border-primary); display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btnCopyOrderLink" class="btn btn-secondary btn-sm">Salin Tautan Pelacakan</button>
+            <button type="button" id="btnRefreshOrder" class="btn btn-secondary btn-sm">Periksa Status Terbaru</button>
+            <button type="button" id="btnCancelOrder" class="btn btn-danger btn-sm" hidden>Batalkan Pesanan</button>
+          </div>
+          <div id="copyFeedback" class="form-hint" role="status" style="margin-top: 6px;"></div>
+        </div>
+      </section>
+
+      <!-- Right: Breakdown, Items & Shipment -->
+      <section class="win-card" aria-labelledby="detailWinTitle">
+        <div class="win-bar">
+          <h2 id="detailWinTitle" class="win-title">RINCIAN &amp; PENGIRIMAN</h2>
+          <span id="orderIdLabel" class="mono" style="font-weight: 700;">-</span>
+        </div>
+        <div class="win-body">
+          <div id="orderItemsBox"></div>
+          <div style="margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--border-primary); font-size: 0.9rem;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+              <span>Subtotal Barang</span>
+              <span id="detSubtotal" class="mono">Rp 0</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+              <span id="detZoneLabel">Ongkos Kirim</span>
+              <span id="detShipping" class="mono">Rp 0</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span>Kode Unik Identifikasi</span>
+              <span id="detUniqueCode" class="mono">Rp 0</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-weight: 700; padding-top: 8px; border-top: 2px dashed var(--border-muted);">
+              <span>Total Tagihan</span>
+              <span id="detTotal" class="mono">Rp 0</span>
+            </div>
+          </div>
+
+          <div style="margin-top: 18px; background: var(--bg-recessed); border: 2px solid var(--border-primary); border-radius: var(--radius-win); padding: 12px;">
+            <h3 style="margin: 0 0 8px; font-size: 0.9rem;">Status Produksi &amp; Pengiriman</h3>
+            <div id="shipmentInfoBox" style="font-size: 0.875rem; color: var(--ink-secondary);">
+              Menunggu verifikasi pembayaran.
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span><strong>MERCH PO</strong> Official Event Store</span>
+      <span>Simpan tautan pelacakan pribadi untuk memantau nomor resi pengiriman</span>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/order.js"></script>
+</body>
+</html>
