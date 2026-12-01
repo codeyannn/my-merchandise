@@ -88,14 +88,16 @@ function renderOrderToDom_(res) {
     document.getElementById('qrisNoticeText').innerText = qris.qris_notice || '';
 
     qrisCanvas.innerHTML = '';
-    if (typeof window.QRCode !== 'undefined') {
-      new window.QRCode(qrisCanvas, {
-        text: qris.qris_payload,
-        width: 210,
-        height: 210,
-        colorDark: '#1A3152',
-        colorLight: '#FFFFFF'
-      });
+    if (typeof window.qrcode !== 'undefined') {
+      try {
+        // Use qrcode-generator auto-version + M ECC so long ShopeePay QRIS payloads (>200 chars) never overflow.
+        const qr = window.qrcode(0, 'M');
+        qr.addData(qris.qris_payload, 'Byte');
+        qr.make();
+        qrisCanvas.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+      } catch (qrErr) {
+        qrisCanvas.innerText = 'Gagal merender QRIS: ' + qrErr.message;
+      }
     } else {
       qrisCanvas.innerText = 'Memuat generator QRIS...';
     }

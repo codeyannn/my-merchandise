@@ -597,6 +597,16 @@ th {
   display: inline-block;
 }
 
+.qris-box svg {
+  width: 220px;
+  height: 220px;
+  display: block;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
