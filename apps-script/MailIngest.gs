@@ -240,3 +240,10 @@ function sendOrderStatusUpdateEmail_(ss, orderId, oldStatus, newStatus, extra) {
     return { sent: false, error: err.message };
   }
 }
+
+/**
+ * Run once manually from the Apps Script editor to trigger the MailApp OAuth consent dialog.
+ */
+function authorizeMailApp() {
+  Logger.log('MailApp authorized. Remaining daily quota: ' + MailApp.getRemainingDailyQuota());
+}
