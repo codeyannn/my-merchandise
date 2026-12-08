@@ -9,8 +9,11 @@ function reconcileUnprocessedEmails_(actorLabel) {
   if (!lock.tryLock(10000)) {
     return { status: 'skipped_locked', processed: 0, matched: 0, anomalies: 0 };
   }
+  let ss = null;
+  let resultSummary = null;
+  const newlyPaidNotifs = [];
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ss = SpreadsheetApp.getActiveSpreadsheet();
     const emailSheet = ss.getSheetByName(SHEET_NAMES.BANK_EMAILS);
     const mutSheet = ss.getSheetByName(SHEET_NAMES.BANK_MUTATIONS);
     const ordersSheet = ss.getSheetByName(SHEET_NAMES.ORDERS);
@@ -83,6 +86,7 @@ function reconcileUnprocessedEmails_(actorLabel) {
             orderStatusUpdates[String(targetOrd._rowIndex)] = 'PAID';
             orderPaidAtUpdates[String(targetOrd._rowIndex)] = nowIso;
             matchedCount++;
+            newlyPaidNotifs.push({ order_id: targetOrd.order_id, old_status: prevStatus });
             appendAuditLog_(
               ss,
               actorLabel || 'SYSTEM_MAIL',
@@ -205,7 +209,7 @@ function reconcileUnprocessedEmails_(actorLabel) {
     }
     SpreadsheetApp.flush();
 
-    return {
+    resultSummary = {
       processed: unprocessed.length,
       matched: matchedCount,
       anomalies: anomalyCount
@@ -213,6 +217,14 @@ function reconcileUnprocessedEmails_(actorLabel) {
   } finally {
     lock.releaseLock();
   }
+
+  if (ss && typeof sendOrderStatusUpdateEmail_ === 'function') {
+    newlyPaidNotifs.forEach(function (n) {
+      sendOrderStatusUpdateEmail_(ss, n.order_id, n.old_status, 'PAID', {});
+    });
+  }
+
+  return resultSummary;
 }
 
 /**
@@ -266,8 +278,12 @@ function manualMatchMutationAdmin(idToken, mutationId, orderId, reason) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
+  let ss = null;
+  let matchedOrderId = '';
+  let matchedMutId = '';
+  let prevOrderStatus = '';
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ss = SpreadsheetApp.getActiveSpreadsheet();
     const mutSheet = ss.getSheetByName(SHEET_NAMES.BANK_MUTATIONS);
     const ordersSheet = ss.getSheetByName(SHEET_NAMES.ORDERS);
 
@@ -326,8 +342,16 @@ function manualMatchMutationAdmin(idToken, mutationId, orderId, reason) {
     SpreadsheetApp.flush();
     invalidateCatalogCache_();
 
-    return { status: 'ok', order_id: targetOrd.order_id, mutation_id: mut.mutation_id, order_status: 'PAID' };
+    matchedOrderId = targetOrd.order_id;
+    matchedMutId = mut.mutation_id;
+    prevOrderStatus = oldOrderStatus;
   } finally {
     lock.releaseLock();
   }
+
+  if (ss && matchedOrderId && typeof sendOrderStatusUpdateEmail_ === 'function') {
+    sendOrderStatusUpdateEmail_(ss, matchedOrderId, prevOrderStatus, 'PAID', { reason: cleanReason });
+  }
+
+  return { status: 'ok', order_id: matchedOrderId, mutation_id: matchedMutId, order_status: 'PAID' };
 }

@@ -70,6 +70,9 @@ function doPost(e) {
     if (action === 'cancel_order') {
       return jsonResponse_(cancelOrderByBuyer(body.order_id, body.token));
     }
+    if (action === 'notify_order_paid') {
+      return jsonResponse_(notifyOrderPaymentClaimed(body.order_id, body.token));
+    }
     if (action === 'admin_dashboard_summary') {
       return jsonResponse_(getAdminDashboardSummary(idToken));
     }

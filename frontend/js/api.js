@@ -55,7 +55,7 @@ function getLocalMockDb_() {
       account_holder: 'Official Merch Event',
       status: 'ACTIVE'
     },
-    payment_window_minutes: 60,
+    payment_window_minutes: 1440,
     products: [
       { product_id: 'PRD-001', campaign_id: 'CMP-001', name: 'Kaos Oversize Official Merch', description: 'Katun combed 24s sablon plastisol edisi terbatas.', image_url: 'assets://PRD-001' },
       { product_id: 'PRD-002', campaign_id: 'CMP-001', name: 'Hoodie Boxy Merch', description: 'Fleece tebal 330gsm potongan boxy dengan bordir dada.', image_url: 'assets://PRD-002' },

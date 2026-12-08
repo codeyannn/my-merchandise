@@ -21,7 +21,7 @@ function createHarness(opts = {}) {
     TOKEN_PEPPER: 'test_pepper_32_bytes_secret_key_1234',
     QRIS_STATIC_PAYLOAD:
       '00020101021126570011ID.DANA.WWW011893600915000000000102150000000000000010303UMI51440014ID.CO.QRIS.WWW0215ID00000000000010303UMI5204839853033605802ID5919OFFICIAL MERCH EVENT6007BANDUNG6105401546304ABCD',
-    ALLOWED_EMAIL_DOMAINS: 'wallet.airpay.co.id,shopeepay.co.id,seabank.co.id',
+    ALLOWED_EMAIL_DOMAINS: 'airpay.co.id,shopeepay.co.id,seabank.co.id',
     ALLOW_TEST_SENDER: 'false',
     ALLOW_MOCK_AUTH: 'false',
     ...(opts.props || {})
@@ -30,6 +30,7 @@ function createHarness(opts = {}) {
   const userCache = {};
   const oauthDirectory = {};
   const gmailThreads = [];
+  const sentEmails = [];
 
   function makeSheet(name) {
     const rows = [];
@@ -144,6 +145,9 @@ function createHarness(opts = {}) {
     },
     GmailApp: {
       search: () => gmailThreads
+    },
+    MailApp: {
+      sendEmail: (opts) => { sentEmails.push(opts); }
     }
   };
 
@@ -161,6 +165,7 @@ function createHarness(opts = {}) {
     ss,
     sheets,
     props,
+    sentEmails,
     registerOAuth: (tok, profile) => {
       oauthDirectory[tok] = { aud: props.GOOGLE_CLIENT_ID, email_verified: 'true', ...profile };
     },
@@ -219,7 +224,7 @@ test('AC-01..AC-08: Catalog bundle, race overselling, unique code, anti-IDOR, sn
   assert.strictEqual(vSet.status, 'ok');
 
   const bundleBefore = h.get({ action: 'get_catalog_bundle' });
-  assert.strictEqual(bundleBefore.payment_window_minutes, 60);
+  assert.strictEqual(bundleBefore.payment_window_minutes, 1440);
 
   // AC-01 & AC-02: Buyer 1 succeeds on last stock, Buyer 2 rejected QUOTA_EXCEEDED
   const ord1 = h.post({
@@ -453,6 +458,52 @@ test('ShopeePay Settlement Report CSV attachment ingest, H+1 EXPIRED->PAID recov
   const ordStatus = h.post({ action: 'get_order_status', order_id: ord.order_id, token: ord.token });
   assert.strictEqual(ordStatus.order.status, 'PAID');
   assert.strictEqual(h.sheets.BANK_MUTATIONS._rows.length, 2); // header + 1 payment row
+});
+
+test('Buyer "Sudah Bayar" notifies admin (rate-limited) & status transitions notify buyer email', () => {
+  const h = createHarness();
+  h.registerOAuth('tok_admin', { sub: 'adm', email: 'bendahara@merch.upi.edu', name: 'Bendahara' });
+
+  const ord = h.post({
+    action: 'create_order',
+    customer: { full_name: 'Sinta', whatsapp: '081233445566', email: 'sinta@upi.edu', address: 'Ambil di Event' },
+    zone_id: 'ZON-04',
+    items: [{ variant_id: 'VAR-009', qty: 1 }],
+    consent_pdp: true
+  });
+  assert.strictEqual(ord.status, 'ok');
+
+  // Buyer clicks "Sudah Bayar" -> sends 1 email to ADMIN_EMAILS; 2nd click rate-limited
+  const claim1 = h.post({ action: 'notify_order_paid', order_id: ord.order_id, token: ord.token });
+  assert.strictEqual(claim1.status, 'ok');
+  assert.strictEqual(claim1.notified, true);
+  assert.strictEqual(h.sentEmails.length, 1);
+  assert.strictEqual(h.sentEmails[0].to, 'bendahara@merch.upi.edu');
+  assert.ok(h.sentEmails[0].subject.includes(ord.order_id));
+
+  const claim2 = h.post({ action: 'notify_order_paid', order_id: ord.order_id, token: ord.token });
+  assert.strictEqual(claim2.status, 'ok');
+  assert.strictEqual(claim2.already_notified, true);
+  assert.strictEqual(h.sentEmails.length, 1);
+
+  // Admin transitions status -> each change sends email to buyer sinta@upi.edu
+  const transitions = [
+    { next_status: 'PAID', reason: 'Cek mutasi QRIS masuk' },
+    { next_status: 'IN_PRODUCTION' },
+    { next_status: 'READY' },
+    { next_status: 'PICKED_UP' },
+    { next_status: 'COMPLETED' }
+  ];
+  transitions.forEach((tr) => {
+    const res = h.post({ action: 'admin_update_fulfillment', id_token: 'tok_admin', order_id: ord.order_id, ...tr });
+    assert.strictEqual(res.status, 'ok');
+    assert.strictEqual(res.buyer_notified, true);
+  });
+
+  const buyerEmails = h.sentEmails.filter((e) => e.to === 'sinta@upi.edu');
+  assert.strictEqual(buyerEmails.length, 5);
+  assert.ok(buyerEmails[0].subject.includes('PAID') || buyerEmails[0].subject.includes('Pembayaran Terkonfirmasi'));
+  assert.ok(buyerEmails[4].subject.includes('Selesai'));
 });
 
 console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);

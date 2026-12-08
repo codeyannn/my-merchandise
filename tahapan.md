@@ -22,7 +22,7 @@ Buka menu **Project Settings** (ikon roda gigi di panel kiri Apps Script) > guli
 | **`ADMIN_EMAILS`** | `bendahara@domain.com` | Isi email akun Google admin/bendahara (jika lebih dari satu, pisahkan dengan koma tanpa spasi, contoh: `email1@domain.com,email2@gmail.com`). |
 | **`TOKEN_PEPPER`** | `<SALIN_DARI_FILE_.ENV_LOKAL>` | String acak minimal 32 karakter (sudah disiapkan di file `.env` lokal yang di-ignore Git). Jangan commit nilainya ke GitHub dan jangan ubah lagi setelah ada pesanan aktif. |
 | **`QRIS_STATIC_PAYLOAD`** | `000201010211...5802ID...6304XXXX` | Scan QRIS Statis **ShopeePay Merchant** milikmu memakai aplikasi QR scanner teks biasa, lalu salin seluruh teks mentahnya apa adanya tanpa spasi/baris baru. |
-| **`ALLOWED_EMAIL_DOMAINS`** | `wallet.airpay.co.id,shopeepay.co.id,seabank.co.id` | Domain resmi pengirim email notifikasi/settlement (ShopeePay Merchant Settlement Report dikirim dari `reports@wallet.airpay.co.id`). |
+| **`ALLOWED_EMAIL_DOMAINS`** | `airpay.co.id,shopeepay.co.id,seabank.co.id` | Domain resmi pengirim email notifikasi/settlement (ShopeePay Merchant dikirim dari `reports@wallet.airpay.co.id` dengan DKIM `mg.airpay.co.id` / `airpay.co.id`). |
 | **`ALLOW_TEST_SENDER`** | `false` *(saat live)* / `true` *(saat uji simulator)* | Set `true` **hanya** saat menguji `simulator/send_bank_email.py` dari Gmail uji pribadi. Setelah selesai uji coba, wajib kembalikan ke `false`. |
 | **`ALLOW_MOCK_AUTH`** | `false` | Wajib `false` di lingkungan staging/produksi agar `mock_token_admin` selalu ditolak oleh backend. |
 | **`BANK_EMAIL_QUERY`** *(Opsional)* | `(label:po-bank OR from:wallet.airpay.co.id OR from:shopeepay.co.id OR from:seabank.co.id) newer_than:7d` | Boleh dilewati jika memakai default. Jika kamu membuat filter label Gmail `po-bank`, cukup isi `label:po-bank newer_than:7d` supaya pencarian lebih cepat dan sempit. |
@@ -46,7 +46,7 @@ Klik **Triggers** (ikon jam di panel kiri) > **+ Add Trigger** sebanyak **2 kali
 - **Failure notification settings:** `Notify me daily` *(atau `Notify me immediately` saat masa testing)*
 - Klik **Save** (jika muncul pop-up otorisasi izin `GmailApp`, klik *Review permissions > Advanced > Allow*).
 
-### Trigger 2: Pelepasan Kuota Pesanan Kedaluwarsa 60 Menit (`expirePendingOrders`)
+### Trigger 2: Pelepasan Kuota Pesanan Kedaluwarsa 24 Jam (`expirePendingOrders`)
 - **Choose which function to run:** `expirePendingOrders`
 - **Choose which deployment should run:** `Head`
 - **Select event source:** `Time-driven`
@@ -88,5 +88,5 @@ Klik **Triggers** (ikon jam di panel kiri) > **+ Add Trigger** sebanyak **2 kali
 
 ## Tahap 6: Checklist Uji Cepat Setelah Deploy
 1. Buka `index.html`: pastikan 4 produk seed (`Kaos Oversize`, `Hoodie Boxy`, `Tote Bag`, `Sticker Pack`) tampil dengan status **PO DIBUKA**.
-2. Lakukan checkout 1 item (`Ambil di Event` Rp 0 atau zona ongkir) > pastikan halaman `order.html` memunculkan QRIS Dinamis ShopeePay Merchant beserta nominal unik dan timer 60 menit.
+2. Lakukan checkout 1 item (`Ambil di Event` Rp 0 atau zona ongkir) > pastikan halaman `order.html` memunculkan QRIS Dinamis ShopeePay Merchant beserta nominal unik dan timer 24 jam.
 3. Buka `admin.html` > klik **Sign in with Google** > pastikan masuk ke dashboard admin, lalu coba tombol **Sinkronkan Email** dan tab **Laporan & CSV**.

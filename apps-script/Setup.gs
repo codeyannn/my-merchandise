@@ -152,7 +152,7 @@ function buildInitialSeedData_(now) {
       ['REFUNDED', 'Dana Dikembalikan', 10, false]
     ],
     SETTINGS: [
-      ['payment_window_minutes', '60'],
+      ['payment_window_minutes', '1440'],
       ['unique_code_min', '1'],
       ['unique_code_max', '999']
     ]

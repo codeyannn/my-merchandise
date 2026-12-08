@@ -18,7 +18,7 @@ function invalidateCatalogCache_() {
 function getSettingsMap_(ss) {
   const sheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
   const out = {
-    payment_window_minutes: 60,
+    payment_window_minutes: 1440,
     unique_code_min: 1,
     unique_code_max: 999
   };
@@ -87,7 +87,7 @@ function getCatalogBundle() {
       account_holder: activeCampaign.account_holder,
       status: activeCampaign.status
     } : null,
-    payment_window_minutes: parseInt(settings.payment_window_minutes, 10) || 60,
+    payment_window_minutes: parseInt(settings.payment_window_minutes, 10) || 1440,
     products: products.map(function (p) {
       return {
         product_id: p.product_id,
@@ -144,7 +144,7 @@ function saveCampaignAdmin(idToken, data) {
 
   sheet.getRange(rowIdx, 1, 1, updates.length).setValues([updates]);
   if (input.payment_window_minutes !== undefined) {
-    const mins = Math.max(5, Math.min(1440, parseInt(input.payment_window_minutes, 10) || 60));
+    const mins = Math.max(5, Math.min(1440, parseInt(input.payment_window_minutes, 10) || 1440));
     const setSheet = ss.getSheetByName(SHEET_NAMES.SETTINGS);
     const sRecords = readRecords_(setSheet);
     const winRec = sRecords.find(function (s) { return s.key === 'payment_window_minutes'; });

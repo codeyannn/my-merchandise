@@ -139,14 +139,16 @@ function updateOrderFulfillmentAdmin(idToken, payload) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
+  let ss = null;
+  let oldStatus = '';
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ss = SpreadsheetApp.getActiveSpreadsheet();
     const ordersSheet = ss.getSheetByName(SHEET_NAMES.ORDERS);
     const orders = readRecords_(ordersSheet);
     const target = orders.find(function (o) { return o.order_id === orderId; });
     if (!target) throw new Error('Pesanan tidak ditemukan: ' + orderId);
 
-    const oldStatus = String(target.status || '').toUpperCase().trim();
+    oldStatus = String(target.status || '').toUpperCase().trim();
     const trans = validateOrderTransition(oldStatus, nextStatus);
     if (!trans.ok) {
       throw new Error(trans.error);
@@ -237,9 +239,25 @@ function updateOrderFulfillmentAdmin(idToken, payload) {
     if (STATUS_HOLDS_QUOTA[oldStatus] !== STATUS_HOLDS_QUOTA[nextStatus]) {
       invalidateCatalogCache_();
     }
-
-    return { status: 'ok', order_id: orderId, old_status: oldStatus, new_status: nextStatus };
   } finally {
     lock.releaseLock();
   }
+
+  // Send buyer notification outside ScriptLock so SMTP latency never blocks concurrent checkouts.
+  const shipInput = input.shipment || {};
+  const mailRes = typeof sendOrderStatusUpdateEmail_ === 'function'
+    ? sendOrderStatusUpdateEmail_(ss, orderId, oldStatus, nextStatus, {
+        courier: shipInput.courier || input.courier || '',
+        tracking_no: shipInput.tracking_no || input.tracking_no || '',
+        reason: reason
+      })
+    : { sent: false };
+
+  return {
+    status: 'ok',
+    order_id: orderId,
+    old_status: oldStatus,
+    new_status: nextStatus,
+    buyer_notified: Boolean(mailRes && mailRes.sent)
+  };
 }

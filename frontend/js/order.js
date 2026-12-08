@@ -87,6 +87,14 @@ function renderOrderToDom_(res) {
     document.getElementById('orderExpectedAmount').innerText = formatRupiahUi(ord.expected_amount);
     document.getElementById('qrisNoticeText').innerText = qris.qris_notice || '';
 
+    const claimBtn = document.getElementById('btnClaimPaid');
+    if (claimBtn) {
+      claimBtn.disabled = false;
+      claimBtn.innerText = 'Sudah Bayar (Beritahu Admin)';
+    }
+    const claimFeedback = document.getElementById('claimPaidFeedback');
+    if (claimFeedback) claimFeedback.innerText = '';
+
     qrisCanvas.innerHTML = '';
     if (typeof window.qrcode !== 'undefined') {
       try {
@@ -105,9 +113,11 @@ function renderOrderToDom_(res) {
     const expMs = new Date(ord.expires_at).getTime();
     const tick = () => {
       const rem = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
-      const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+      const hh = Math.floor(rem / 3600);
+      const mm = String(Math.floor((rem % 3600) / 60)).padStart(2, '0');
       const ss = String(rem % 60).padStart(2, '0');
-      document.getElementById('orderCountdown').innerText = `Sisa waktu: ${mm}:${ss}`;
+      const timeStr = hh > 0 ? `${String(hh).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+      document.getElementById('orderCountdown').innerText = `Sisa waktu: ${timeStr}`;
       if (rem <= 0) {
         clearInterval(orderCountdownTimer);
         orderCountdownTimer = null;
@@ -170,6 +180,30 @@ async function handleCancelOrder() {
   }
 }
 
+async function handleClaimPaid() {
+  if (!currentOrderId || !currentOrderToken) return;
+  const btn = document.getElementById('btnClaimPaid');
+  const msgEl = document.getElementById('claimPaidFeedback');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Mengirim notifikasi...';
+  }
+  try {
+    const res = await API.post('notify_order_paid', { order_id: currentOrderId, token: currentOrderToken });
+    if (!res || res.status !== 'ok') {
+      throw new Error((res && res.message) || 'Gagal mengirim notifikasi ke admin.');
+    }
+    if (btn) btn.innerText = 'Notifikasi Terkirim';
+    if (msgEl) msgEl.innerText = res.message || 'Notifikasi berhasil dikirim ke admin.';
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Sudah Bayar (Beritahu Admin)';
+    }
+    if (msgEl) msgEl.innerText = err.message;
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   setupMobileNav();
 
@@ -192,6 +226,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('btnCancelOrder').addEventListener('click', handleCancelOrder);
+  const claimBtn = document.getElementById('btnClaimPaid');
+  if (claimBtn) claimBtn.addEventListener('click', handleClaimPaid);
 
   document.getElementById('btnCopyOrderLink').addEventListener('click', async () => {
     const url = `${window.location.origin}${window.location.pathname}#order=${encodeURIComponent(currentOrderId)}&token=${encodeURIComponent(currentOrderToken)}`;

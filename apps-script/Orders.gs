@@ -80,7 +80,7 @@ function createOrder(payload) {
       settings.unique_code_max
     );
 
-    const windowMinutes = Math.max(5, parseInt(settings.payment_window_minutes, 10) || 60);
+    const windowMinutes = Math.max(5, parseInt(settings.payment_window_minutes, 10) || 1440);
     const expiresAt = new Date(now.getTime() + windowMinutes * 60 * 1000);
     const orderId = 'ORD-' + Utilities.getUuid().substring(0, 8).toUpperCase();
     const customerId = 'CUS-' + Utilities.getUuid().substring(0, 8).toUpperCase();
@@ -289,4 +289,63 @@ function cancelOrderByBuyer(orderId, rawToken) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Lets a buyer notify admins via email once they finish paying QRIS (rate-limited 1x per 6 hours).
+ */
+function notifyOrderPaymentClaimed(orderId, rawToken) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const found = findAuthorizedOrder_(ss, orderId, rawToken);
+  const order = found.order;
+  const status = String(order.status || '').toUpperCase().trim();
+
+  if (['PAID', 'IN_PRODUCTION', 'READY', 'SHIPPED', 'PICKED_UP', 'COMPLETED'].indexOf(status) !== -1) {
+    return { status: 'ok', already_paid: true, message: 'Pembayaran pesanan ini sudah terkonfirmasi.' };
+  }
+  if (status !== 'PENDING_PAYMENT' && status !== 'EXPIRED') {
+    throw new Error('Pesanan berstatus ' + status + ' tidak dapat dikonfirmasi.');
+  }
+
+  const cacheKey = 'CLAIM_NOTIF_' + order.order_id;
+  const cache = typeof CacheService !== 'undefined' && CacheService.getScriptCache ? CacheService.getScriptCache() : null;
+  if (cache && cache.get(cacheKey)) {
+    return {
+      status: 'ok',
+      notified: false,
+      already_notified: true,
+      message: 'Notifikasi sudah dikirim ke admin. Mohon tunggu konfirmasi pembayaran.'
+    };
+  }
+
+  const customers = readRecords_(ss.getSheetByName(SHEET_NAMES.CUSTOMERS));
+  const cust = customers.find(function (c) { return c.customer_id === order.customer_id; }) || {};
+  const mailRes = typeof sendAdminPaymentClaimEmail_ === 'function'
+    ? sendAdminPaymentClaimEmail_(ss, order, cust)
+    : { sent: false, error: 'Fungsi pengirim email tidak tersedia.' };
+
+  if (cache && mailRes.sent) {
+    cache.put(cacheKey, '1', 21600);
+  }
+
+  appendAuditLog_(
+    ss,
+    'BUYER',
+    'BUYER_CLAIM_PAID',
+    'ORDERS',
+    order.order_id,
+    status,
+    status,
+    'Klaim sudah bayar QRIS (email_sent=' + Boolean(mailRes.sent) + ')'
+  );
+  SpreadsheetApp.flush();
+
+  return {
+    status: 'ok',
+    notified: Boolean(mailRes.sent),
+    already_notified: false,
+    message: mailRes.sent
+      ? 'Notifikasi berhasil dikirim ke admin. Admin akan segera mengecek dan mengonfirmasi pesananmu.'
+      : 'Klaim dicatat, namun pengiriman email admin terkendala: ' + (mailRes.error || 'MailApp error')
+  };
 }

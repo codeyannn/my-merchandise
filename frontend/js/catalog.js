@@ -46,7 +46,10 @@ function renderCampaignHeader_(bundle) {
   if (titleEl && camp.title) titleEl.innerText = camp.title;
   if (periodEl) periodEl.innerText = `${formatDateId_(camp.start_at)} s.d. ${formatDateId_(camp.end_at)}`;
   if (payEl && camp.bank_name) payEl.innerText = camp.bank_name;
-  if (winEl) winEl.innerText = `${bundle.payment_window_minutes || 60} menit`;
+  const mins = Number(bundle.payment_window_minutes) || 1440;
+  if (winEl) {
+    winEl.innerText = mins >= 60 && mins % 60 === 0 ? `${mins / 60} jam` : `${mins} menit`;
+  }
 
   if (badge) {
     const open = isCampaignOpen_(camp);

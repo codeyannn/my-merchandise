@@ -228,14 +228,24 @@ test('ShopeePay Settlement Report CSV parser & H+1 EXPIRED on-time recovery', ()
   assert.ok(res.payments[1].sender_name.includes('Mandiri'));
   assert.strictEqual(resolveQrisIssuerName('93600915'), 'QRIS DANA (93600915)');
 
-  // DKIM allowlist for real ShopeePay sender domain wallet.airpay.co.id
-  const dkimAirpay = verifyDkimHeader(
-    'mx.google.com; dkim=pass header.d=wallet.airpay.co.id',
+  // DKIM allowlist for real ShopeePay sender domain (header.i=@mg.airpay.co.id & @airpay.co.id)
+  const dkimMg = verifyDkimHeader(
+    'mx.google.com; dkim=pass header.i=@mg.airpay.co.id header.s=smtp3 header.b=TestSig',
     'ShopeePay <reports@wallet.airpay.co.id>',
-    ['wallet.airpay.co.id', 'shopeepay.co.id'],
+    ['airpay.co.id', 'shopeepay.co.id'],
+    false
+  );
+  assert.strictEqual(dkimMg.valid, true);
+  assert.strictEqual(dkimMg.domain, 'mg.airpay.co.id');
+
+  const dkimAirpay = verifyDkimHeader(
+    'mx.google.com; dkim=pass header.i=@airpay.co.id header.s=s1 header.b=VdgtqYjc',
+    'ShopeePay <reports@wallet.airpay.co.id>',
+    ['airpay.co.id', 'shopeepay.co.id'],
     false
   );
   assert.strictEqual(dkimAirpay.valid, true);
+  assert.strictEqual(dkimAirpay.domain, 'airpay.co.id');
 
   // H+1 settlement arrives after order expired, but Create Time was within 60-min window -> MATCHED (recovered)
   const h1Orders = [{

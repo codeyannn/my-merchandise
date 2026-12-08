@@ -74,9 +74,13 @@
             <div style="margin-top: 12px;">
               <div style="font-size: 0.85rem; color: var(--ink-secondary);">Total Persis yang Harus Dibayar</div>
               <div id="orderExpectedAmount" class="mono" style="font-size: 1.5rem; font-weight: 700;">Rp 0</div>
-              <div id="orderCountdown" class="mono badge badge-warn" style="margin-top: 6px;">Sisa waktu: 60:00</div>
+              <div id="orderCountdown" class="mono badge badge-warn" style="margin-top: 6px;">Sisa waktu: 24:00:00</div>
             </div>
             <p id="qrisNoticeText" class="form-hint" style="margin-top: 10px;"></p>
+            <div style="margin-top: 12px;">
+              <button type="button" id="btnClaimPaid" class="btn btn-primary btn-sm">Sudah Bayar (Beritahu Admin)</button>
+              <div id="claimPaidFeedback" class="form-hint" role="status" style="margin-top: 6px;"></div>
+            </div>
           </div>
 
           <div id="qrisClosedPanel" class="state-box" hidden></div>

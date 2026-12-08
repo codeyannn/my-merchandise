@@ -332,7 +332,7 @@ function verifyDkimHeader(authResultsHeader, fromHeader, allowedDomains, allowTe
   const from = String(fromHeader || '').toLowerCase();
   const domains = (allowedDomains || []).map(function (d) { return String(d || '').toLowerCase().trim(); }).filter(Boolean);
 
-  const dkimPassMatch = auth.match(/dkim=pass(?:\s+[^;]*?header\.d=([a-z0-9.-]+))?/i);
+  const dkimPassMatch = auth.match(/dkim=pass(?:\s+[^;]*?header\.(?:d|i)=@?([a-z0-9.-]+))?/i);
   const dkimPassed = Boolean(dkimPassMatch);
   const signedDomain = dkimPassMatch && dkimPassMatch[1] ? dkimPassMatch[1].toLowerCase() : '';
 
@@ -601,7 +601,7 @@ function matchBankMutation(mutation, orders, now) {
         match_status: 'MATCHED',
         order_id: onTimeExpired[0].order_id,
         recovered_from_expired: true,
-        note: 'Cocok H+1 Settlement: waktu transaksi (' + (mut.txn_time || '') + ') valid di dalam batas 60 menit.'
+        note: 'Cocok H+1 Settlement: waktu transaksi (' + (mut.txn_time || '') + ') valid di dalam batas waktu pembayaran.'
       };
     }
     if (onTimeExpired.length > 1) {
