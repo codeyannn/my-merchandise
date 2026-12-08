@@ -1,7 +1,8 @@
-# Local secrets (NEVER commit)
+# Local secrets & real merchant settlement CSVs (NEVER commit)
 .env
 .env.*
 !.env.example
+mail/
 
 # Python cache
 __pycache__/

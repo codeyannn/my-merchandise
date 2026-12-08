@@ -21,7 +21,7 @@ function createHarness(opts = {}) {
     TOKEN_PEPPER: 'test_pepper_32_bytes_secret_key_1234',
     QRIS_STATIC_PAYLOAD:
       '00020101021126570011ID.DANA.WWW011893600915000000000102150000000000000010303UMI51440014ID.CO.QRIS.WWW0215ID00000000000010303UMI5204839853033605802ID5919OFFICIAL MERCH EVENT6007BANDUNG6105401546304ABCD',
-    ALLOWED_EMAIL_DOMAINS: 'shopeepay.co.id,seabank.co.id',
+    ALLOWED_EMAIL_DOMAINS: 'wallet.airpay.co.id,shopeepay.co.id,seabank.co.id',
     ALLOW_TEST_SENDER: 'false',
     ALLOW_MOCK_AUTH: 'false',
     ...(opts.props || {})
@@ -102,7 +102,7 @@ function createHarness(opts = {}) {
       flush: () => {}
     },
     LockService: {
-      getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} })
+      getScriptLock: () => ({ waitLock: () => {}, tryLock: () => true, releaseLock: () => {} })
     },
     PropertiesService: {
       getScriptProperties: () => ({
@@ -173,6 +173,10 @@ function createHarness(opts = {}) {
           getSubject: () => msg.subject || '',
           getPlainBody: () => msg.body || '',
           getBody: () => msg.body || '',
+          getAttachments: () => (msg.attachments || []).map((a) => ({
+            getName: () => a.name,
+            getDataAsString: () => a.content
+          })),
           getDate: () => msg.date || new Date()
         }]
       });
@@ -381,6 +385,74 @@ test('AC-09..AC-16: Gmail + DKIM ingest, idempotency, spoof block, expiry, late/
   const selfRes = h.sandbox.runSelfTests();
   assert.strictEqual(selfRes.status, 'ok');
   assert.strictEqual(selfRes.failed, 0);
+});
+
+test('ShopeePay Settlement Report CSV attachment ingest, H+1 EXPIRED->PAID recovery, Withdrawal skip & TXN dedup', () => {
+  const h = createHarness();
+  h.registerOAuth('tok_admin', { sub: 'adm', email: 'bendahara@merch.upi.edu', name: 'Bendahara' });
+
+  const ord = h.post({
+    action: 'create_order',
+    customer: { full_name: 'Raka', whatsapp: '081200000099', email: 'raka@upi.edu', address: 'Ambil di Event' },
+    zone_id: 'ZON-04',
+    items: [{ variant_id: 'VAR-009', qty: 1 }],
+    consent_pdp: true
+  });
+  assert.strictEqual(ord.status, 'ok');
+  assert.strictEqual(ord.expected_amount, 25001);
+
+  // Simulate order created yesterday and already marked EXPIRED before H+1 email arrived
+  const ordersSheet = h.sheets.ORDERS;
+  const oHeader = ordersSheet._rows[0];
+  const createdIdx = oHeader.indexOf('created_at');
+  const expIdx = oHeader.indexOf('expires_at');
+  const statusIdx = oHeader.indexOf('status');
+  ordersSheet._rows[1][createdIdx] = '2026-12-02T11:20:00+07:00';
+  ordersSheet._rows[1][expIdx] = '2026-12-02T12:20:00+07:00';
+  ordersSheet._rows[1][statusIdx] = 'EXPIRED';
+
+  const csv2Dec = [
+    'Merchant Host,Partner Merchant ID,Merchant/Store Name,Transaction Type,Merchant Scope,Transaction ID,Reference ID,Parent ID,External Reference ID,Issuer Identifier,Transaction Amount,Fee (MDR),Settlement Amount,Terminal ID,Create Time,Update Time,Adjustment Reason,Entity ID,Fee (Cofunding),Reward Amount,Reward Type,Promo Type,Payment Method,Currency Code,Voucher Promotion Event Name,CwS Payment,Payment Option,Fee (Withdrawal),Fee (Handling)',
+    ',,My Merchandise,Payment,OffUs,106308644695608288,ref1,,ext1,93600914,25001,0,25001,A01,2026-12-02 11:30:31,2026-12-02 11:30:31,,24326416,0,,,,QRIS,IDR,,N/A,,,0',
+    ',,My Merchandise,Withdrawal,,1001796185971324326416809492,,,,ShopeePay,0,0,25001,,2026-12-02 11:32:51,2026-12-02 11:32:51,,24326416,0,,,,,IDR,,,,0,'
+  ].join('\n');
+
+  // Push 2 copies of the same settlement CSV (different Message-IDs, identical Transaction ID) + 1 withdrawal-only CSV
+  h.pushEmail({
+    messageId: '<sp-settle-1@wallet.airpay.co.id>',
+    headers: { From: 'ShopeePay <reports@wallet.airpay.co.id>', 'Authentication-Results': 'mx.google.com; dkim=pass header.d=wallet.airpay.co.id' },
+    subject: 'ShopeePay Settlement Report [My Merchandise] 2026-12-02 - Part 1/1',
+    body: '',
+    attachments: [{ name: 'settlement_report_My Merchandise_2026-12-02_part_1_of_1.csv', content: csv2Dec }]
+  });
+  h.pushEmail({
+    messageId: '<sp-settle-2@wallet.airpay.co.id>',
+    headers: { From: 'ShopeePay <reports@wallet.airpay.co.id>', 'Authentication-Results': 'mx.google.com; dkim=pass header.d=wallet.airpay.co.id' },
+    subject: 'ShopeePay Settlement Report [My Merchandise ] 2026-12-02 - Part 1/1',
+    body: '',
+    attachments: [{ name: 'settlement_report_My Merchandise _2026-12-02_part_1_of_1.csv', content: csv2Dec }]
+  });
+  h.pushEmail({
+    messageId: '<sp-settle-wd-only@wallet.airpay.co.id>',
+    headers: { From: 'ShopeePay <reports@wallet.airpay.co.id>', 'Authentication-Results': 'mx.google.com; dkim=pass header.d=wallet.airpay.co.id' },
+    subject: 'ShopeePay Settlement Report [My Merchandise] 2026-12-03 - Part 1/1',
+    body: '',
+    attachments: [{
+      name: 'settlement_report_My Merchandise_2026-12-03_part_1_of_1.csv',
+      content: 'Transaction Type,Transaction ID,Issuer Identifier,Transaction Amount,Create Time\nWithdrawal,1001796267,ShopeePay,0,2026-12-03 10:06:46'
+    }]
+  });
+
+  const syncRes = h.post({ action: 'admin_sync_emails', id_token: 'tok_admin' });
+  assert.strictEqual(syncRes.status, 'ok');
+  assert.strictEqual(syncRes.emails_ingested, 3);
+  assert.strictEqual(syncRes.reconcile.matched, 1);
+  assert.strictEqual(syncRes.reconcile.anomalies, 0);
+
+  // Order must be auto-recovered EXPIRED -> PAID and only 1 mutation row created (duplicate TXN ID & withdrawals skipped)
+  const ordStatus = h.post({ action: 'get_order_status', order_id: ord.order_id, token: ord.token });
+  assert.strictEqual(ordStatus.order.status, 'PAID');
+  assert.strictEqual(h.sheets.BANK_MUTATIONS._rows.length, 2); // header + 1 payment row
 });
 
 console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);

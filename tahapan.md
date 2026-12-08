@@ -22,10 +22,10 @@ Buka menu **Project Settings** (ikon roda gigi di panel kiri Apps Script) > guli
 | **`ADMIN_EMAILS`** | `bendahara@domain.com` | Isi email akun Google admin/bendahara (jika lebih dari satu, pisahkan dengan koma tanpa spasi, contoh: `email1@domain.com,email2@gmail.com`). |
 | **`TOKEN_PEPPER`** | `<SALIN_DARI_FILE_.ENV_LOKAL>` | String acak minimal 32 karakter (sudah disiapkan di file `.env` lokal yang di-ignore Git). Jangan commit nilainya ke GitHub dan jangan ubah lagi setelah ada pesanan aktif. |
 | **`QRIS_STATIC_PAYLOAD`** | `000201010211...5802ID...6304XXXX` | Scan QRIS Statis **ShopeePay Merchant** milikmu memakai aplikasi QR scanner teks biasa, lalu salin seluruh teks mentahnya apa adanya tanpa spasi/baris baru. |
-| **`ALLOWED_EMAIL_DOMAINS`** | `shopeepay.co.id,seabank.co.id` | Domain resmi pengirim email notifikasi mutasi (dipisah koma). Cek alamat `From` email mutasi resmi di Gmail lalu masukkan domain setelah tanda `@`. |
+| **`ALLOWED_EMAIL_DOMAINS`** | `wallet.airpay.co.id,shopeepay.co.id,seabank.co.id` | Domain resmi pengirim email notifikasi/settlement (ShopeePay Merchant Settlement Report dikirim dari `reports@wallet.airpay.co.id`). |
 | **`ALLOW_TEST_SENDER`** | `false` *(saat live)* / `true` *(saat uji simulator)* | Set `true` **hanya** saat menguji `simulator/send_bank_email.py` dari Gmail uji pribadi. Setelah selesai uji coba, wajib kembalikan ke `false`. |
 | **`ALLOW_MOCK_AUTH`** | `false` | Wajib `false` di lingkungan staging/produksi agar `mock_token_admin` selalu ditolak oleh backend. |
-| **`BANK_EMAIL_QUERY`** *(Opsional)* | `(label:po-bank OR from:shopeepay.co.id OR from:seabank.co.id) newer_than:7d` | Boleh dilewati jika memakai default. Jika kamu membuat filter label Gmail `po-bank`, cukup isi `label:po-bank newer_than:7d` supaya pencarian lebih cepat dan sempit. |
+| **`BANK_EMAIL_QUERY`** *(Opsional)* | `(label:po-bank OR from:wallet.airpay.co.id OR from:shopeepay.co.id OR from:seabank.co.id) newer_than:7d` | Boleh dilewati jika memakai default. Jika kamu membuat filter label Gmail `po-bank`, cukup isi `label:po-bank newer_than:7d` supaya pencarian lebih cepat dan sempit. |
 
 Klik **Save script properties** setelah semua properti dimasukkan.
 

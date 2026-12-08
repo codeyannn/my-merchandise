@@ -17,9 +17,9 @@ function syncBankEmails(actorLabel) {
 
   const query = getSecureProp_(
     'BANK_EMAIL_QUERY',
-    '(label:po-bank OR from:shopeepay.co.id OR from:seabank.co.id) newer_than:7d'
+    '(label:po-bank OR from:wallet.airpay.co.id OR from:shopeepay.co.id OR from:seabank.co.id) newer_than:7d'
   );
-  const allowedDomains = getSecureProp_('ALLOWED_EMAIL_DOMAINS', 'shopeepay.co.id,seabank.co.id')
+  const allowedDomains = getSecureProp_('ALLOWED_EMAIL_DOMAINS', 'wallet.airpay.co.id,shopeepay.co.id,seabank.co.id')
     .split(',')
     .map(function (d) { return d.trim().toLowerCase(); })
     .filter(Boolean);
@@ -57,7 +57,23 @@ function syncBankEmails(actorLabel) {
         typeof msg.getHeader === 'function' ? msg.getHeader('Authentication-Results') : ''
       ).trim();
       const subject = String(msg.getSubject() || '').trim();
-      const rawBody = String(msg.getPlainBody() || msg.getBody() || '').slice(0, 15000);
+      let rawBody = String(msg.getPlainBody() || msg.getBody() || '').trim();
+      // ShopeePay Settlement Report sends an empty body with transactions in a CSV attachment.
+      if (typeof msg.getAttachments === 'function') {
+        const attachments = msg.getAttachments() || [];
+        for (let a = 0; a < attachments.length; a++) {
+          const att = attachments[a];
+          const attName = String((typeof att.getName === 'function' ? att.getName() : '') || '').toLowerCase();
+          if (attName.endsWith('.csv')) {
+            const csvContent = String(att.getDataAsString('UTF-8') || '').trim();
+            if (csvContent) {
+              rawBody = csvContent;
+              break;
+            }
+          }
+        }
+      }
+      rawBody = rawBody.slice(0, 45000);
       const receivedAt = msg.getDate() ? msg.getDate().toISOString() : new Date().toISOString();
 
       const dkimRes = verifyDkimHeader(authResults, fromHeader, allowedDomains, allowTestSender);

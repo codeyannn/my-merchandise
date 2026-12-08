@@ -5,7 +5,10 @@
 
 function reconcileUnprocessedEmails_(actorLabel) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  // Use tryLock on scheduled jobs so transient trigger overlap skips gracefully without failure emails.
+  if (!lock.tryLock(10000)) {
+    return { status: 'skipped_locked', processed: 0, matched: 0, anomalies: 0 };
+  }
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const emailSheet = ss.getSheetByName(SHEET_NAMES.BANK_EMAILS);
@@ -23,6 +26,15 @@ function reconcileUnprocessedEmails_(actorLabel) {
 
     const allowTestSender = getSecureProp_('ALLOW_TEST_SENDER', 'false').toLowerCase() === 'true';
     const orders = readRecords_(ordersSheet);
+    const existingMuts = readRecords_(mutSheet);
+    const seenMutIds = new Set();
+    existingMuts.forEach(function (m) {
+      const id = String(m.mutation_id || '').trim();
+      if (id) seenMutIds.add(id);
+    });
+    const variants = readRecords_(ss.getSheetByName(SHEET_NAMES.PRODUCT_VARIANTS));
+    const orderItems = readRecords_(ss.getSheetByName(SHEET_NAMES.ORDER_ITEMS));
+
     const mutRowsToAppend = [];
     const emailProcessedUpdates = {};
     const orderStatusUpdates = {};
@@ -33,6 +45,77 @@ function reconcileUnprocessedEmails_(actorLabel) {
     let matchedCount = 0;
     let anomalyCount = 0;
 
+    const applySingleMutation = function (em, mutId, parsed, isCsvRow) {
+      const match = matchBankMutation(
+        {
+          dkim_valid: true,
+          amount: parsed.amount,
+          txn_time: parsed.txn_time || em.received_at || nowIso
+        },
+        orders,
+        now
+      );
+
+      let finalStatus = match.match_status;
+      let finalOrderId = match.order_id || '';
+      let finalNote = match.note;
+
+      if (finalStatus === 'MATCHED' && finalOrderId) {
+        const targetOrd = orders.find(function (o) { return o.order_id === finalOrderId; });
+        if (targetOrd) {
+          const prevStatus = String(targetOrd.status || '').toUpperCase().trim();
+          let quotaOk = true;
+          if (match.recovered_from_expired) {
+            const availMap = calculateVariantAvailableQuota(variants, orders, orderItems, STATUS_HOLDS_QUOTA);
+            const targetItems = orderItems.filter(function (it) { return it.order_id === targetOrd.order_id; });
+            for (let k = 0; k < targetItems.length; k++) {
+              const info = availMap[targetItems[k].variant_id];
+              if (!info || info.available < (parseInt(targetItems[k].qty, 10) || 0)) {
+                quotaOk = false;
+                break;
+              }
+            }
+          }
+
+          if (quotaOk) {
+            targetOrd.status = 'PAID';
+            targetOrd.paid_at = nowIso;
+            orderStatusUpdates[String(targetOrd._rowIndex)] = 'PAID';
+            orderPaidAtUpdates[String(targetOrd._rowIndex)] = nowIso;
+            matchedCount++;
+            appendAuditLog_(
+              ss,
+              actorLabel || 'SYSTEM_MAIL',
+              match.recovered_from_expired ? 'AUTO_MATCH_H1_PAID' : 'AUTO_MATCH_PAID',
+              'ORDERS',
+              targetOrd.order_id,
+              prevStatus,
+              'PAID',
+              'Cocok mutasi ' + mutId + ' (' + parsed.amount + ')' + (isCsvRow ? ' via CSV ShopeePay' : '')
+            );
+          } else {
+            finalStatus = 'LATE_PAYMENT';
+            finalNote = 'Pembayaran H+1 valid, tetapi kuota varian sudah habis. Perlu review/refund admin.';
+            anomalyCount++;
+          }
+        }
+      } else {
+        anomalyCount++;
+      }
+
+      mutRowsToAppend.push([
+        mutId,
+        em.email_row_id,
+        parsed.amount,
+        parsed.txn_time || em.received_at || nowIso,
+        sanitizeSpreadsheetFormula(parsed.sender_name),
+        finalStatus,
+        finalOrderId,
+        actorLabel || 'SYSTEM_MAIL',
+        finalNote
+      ]);
+    };
+
     for (let i = 0; i < unprocessed.length; i++) {
       const em = unprocessed[i];
       emailProcessedUpdates[String(em._rowIndex)] = true;
@@ -40,6 +123,38 @@ function reconcileUnprocessedEmails_(actorLabel) {
       const dkimPassed = em.dkim_pass === true || String(em.dkim_pass).toUpperCase() === 'TRUE';
       const isTest = em.is_test === true || String(em.is_test).toUpperCase() === 'TRUE';
       const dkimValid = dkimPassed || (allowTestSender && isTest);
+
+      const csvRes = parseShopeePaySettlementCsv(em.raw_body);
+      if (csvRes) {
+        if (!dkimValid) {
+          anomalyCount++;
+          mutRowsToAppend.push([
+            'MUT-' + Utilities.getUuid().substring(0, 8).toUpperCase(),
+            em.email_row_id,
+            csvRes.payments.length > 0 ? csvRes.payments[0].amount : 0,
+            em.received_at || nowIso,
+            '',
+            'REJECTED_SPOOF',
+            '',
+            'SYSTEM_DKIM_GATE',
+            'Lampiran CSV ditolak: gagal DKIM atau domain pengirim tidak resmi.'
+          ]);
+          continue;
+        }
+        // Skip emails containing only Withdrawal rows cleanly without creating false anomalies.
+        for (let pIdx = 0; pIdx < csvRes.payments.length; pIdx++) {
+          const p = csvRes.payments[pIdx];
+          const mutId = p.txn_id
+            ? 'MUT-SP-' + p.txn_id
+            : 'MUT-' + Utilities.getUuid().substring(0, 8).toUpperCase();
+          if (seenMutIds.has(mutId)) {
+            continue;
+          }
+          seenMutIds.add(mutId);
+          applySingleMutation(em, mutId, p, true);
+        }
+        continue;
+      }
 
       const parsed = parseBankEmail(em.subject, em.raw_body);
       const mutId = 'MUT-' + Utilities.getUuid().substring(0, 8).toUpperCase();
@@ -76,41 +191,7 @@ function reconcileUnprocessedEmails_(actorLabel) {
         continue;
       }
 
-      const match = matchBankMutation(
-        {
-          dkim_valid: true,
-          amount: parsed.amount,
-          txn_time: parsed.txn_time || em.received_at || nowIso
-        },
-        orders,
-        now
-      );
-
-      mutRowsToAppend.push([
-        mutId,
-        em.email_row_id,
-        parsed.amount,
-        parsed.txn_time || em.received_at || nowIso,
-        sanitizeSpreadsheetFormula(parsed.sender_name),
-        match.match_status,
-        match.order_id || '',
-        actorLabel || 'SYSTEM_MAIL',
-        match.note
-      ]);
-
-      if (match.match_status === 'MATCHED' && match.order_id) {
-        const targetOrd = orders.find(function (o) { return o.order_id === match.order_id; });
-        if (targetOrd) {
-          targetOrd.status = 'PAID';
-          targetOrd.paid_at = nowIso;
-          orderStatusUpdates[String(targetOrd._rowIndex)] = 'PAID';
-          orderPaidAtUpdates[String(targetOrd._rowIndex)] = nowIso;
-          matchedCount++;
-          appendAuditLog_(ss, actorLabel || 'SYSTEM_MAIL', 'AUTO_MATCH_PAID', 'ORDERS', targetOrd.order_id, 'PENDING_PAYMENT', 'PAID', 'Cocok mutasi ' + mutId + ' (' + parsed.amount + ')');
-        }
-      } else {
-        anomalyCount++;
-      }
+      applySingleMutation(em, mutId, parsed, false);
     }
 
     if (mutRowsToAppend.length > 0) {
@@ -139,7 +220,9 @@ function reconcileUnprocessedEmails_(actorLabel) {
  */
 function expirePendingOrders() {
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  if (!lock.tryLock(10000)) {
+    return { status: 'skipped_locked', expired_count: 0, expired_order_ids: [] };
+  }
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const ordersSheet = ss.getSheetByName(SHEET_NAMES.ORDERS);

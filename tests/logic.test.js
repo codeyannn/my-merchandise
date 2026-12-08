@@ -19,6 +19,8 @@ const {
   validateCheckoutPayload,
   verifyDkimHeader,
   parseBankEmail,
+  resolveQrisIssuerName,
+  parseShopeePaySettlementCsv,
   matchBankMutation
 } = require('../apps-script/Logic.gs');
 
@@ -205,6 +207,52 @@ test('State machine transitions & formatting/sanitization helpers', () => {
   assert.strictEqual(escapeCsvCell('=1+1'), '"\'=1+1"');
   assert.strictEqual(isValidIndonesianWhatsApp('08123456789'), true);
   assert.strictEqual(isValidEmail('buyer@upi.edu'), true);
+});
+
+test('ShopeePay Settlement Report CSV parser & H+1 EXPIRED on-time recovery', () => {
+  const sampleCsv = [
+    'Merchant Host,Partner Merchant ID,Merchant/Store Name,Transaction Type,Merchant Scope,Transaction ID,Reference ID,Parent ID,External Reference ID,Issuer Identifier,Transaction Amount,Fee (MDR),Settlement Amount,Terminal ID,Create Time,Update Time,Adjustment Reason,Entity ID,Fee (Cofunding),Reward Amount,Reward Type,Promo Type,Payment Method,Currency Code,Voucher Promotion Event Name,CwS Payment,Payment Option,Fee (Withdrawal),Fee (Handling)',
+    ',,My Merchandise,Payment,OffUs,106308644695608288,936009141upbi5e17984,,936009141upbi5e179841202,93600914,1002,0,1002,A01,2026-12-02 11:30:31,2026-12-02 11:30:31,,24326416,0,,,,QRIS,IDR,,N/A,,,0',
+    ',,My Merchandise,Payment,OffUs,168856470969410701,93600008612428744964,,936000086124287449641202,93600008,501,0,501,A01,2026-12-02 13:28:45,2026-12-02 13:28:45,,24326416,0,,,,QRIS,IDR,,N/A,,,0',
+    ',,My Merchandise,Withdrawal,,1001796185971324326416809492,,,,ShopeePay,0,0,6003,,2026-12-02 11:32:51,2026-12-02 11:32:51,,24326416,0,,,,,IDR,,,,0,'
+  ].join('\n');
+
+  const res = parseShopeePaySettlementCsv(sampleCsv);
+  assert.strictEqual(res.is_settlement_csv, true);
+  assert.strictEqual(res.payments.length, 2);
+  assert.strictEqual(res.skipped_non_payment, 1);
+  assert.strictEqual(res.payments[0].amount, 1002);
+  assert.strictEqual(res.payments[0].txn_id, '106308644695608288');
+  assert.strictEqual(res.payments[0].txn_time, '2026-12-02T11:30:31+07:00');
+  assert.ok(res.payments[0].sender_name.includes('GoPay'));
+  assert.ok(res.payments[1].sender_name.includes('Mandiri'));
+  assert.strictEqual(resolveQrisIssuerName('93600915'), 'QRIS DANA (93600915)');
+
+  // DKIM allowlist for real ShopeePay sender domain wallet.airpay.co.id
+  const dkimAirpay = verifyDkimHeader(
+    'mx.google.com; dkim=pass header.d=wallet.airpay.co.id',
+    'ShopeePay <reports@wallet.airpay.co.id>',
+    ['wallet.airpay.co.id', 'shopeepay.co.id'],
+    false
+  );
+  assert.strictEqual(dkimAirpay.valid, true);
+
+  // H+1 settlement arrives after order expired, but Create Time was within 60-min window -> MATCHED (recovered)
+  const h1Orders = [{
+    order_id: 'ORD-H1',
+    expected_amount: 1002,
+    status: 'EXPIRED',
+    created_at: '2026-12-02T11:20:00+07:00',
+    expires_at: '2026-12-02T12:20:00+07:00'
+  }];
+  const h1Match = matchBankMutation({ dkim_valid: true, amount: 1002, txn_time: '2026-12-02T11:30:31+07:00' }, h1Orders);
+  assert.strictEqual(h1Match.match_status, 'MATCHED');
+  assert.strictEqual(h1Match.recovered_from_expired, true);
+  assert.strictEqual(h1Match.order_id, 'ORD-H1');
+
+  // Truly late payment (paid after expires_at) stays LATE_PAYMENT
+  const lateMatch = matchBankMutation({ dkim_valid: true, amount: 1002, txn_time: '2026-12-02T13:00:00+07:00' }, h1Orders);
+  assert.strictEqual(lateMatch.match_status, 'LATE_PAYMENT');
 });
 
 console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);

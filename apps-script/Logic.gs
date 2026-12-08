@@ -402,6 +402,117 @@ function parseBankEmail(subject, rawBody) {
   };
 }
 
+var QRIS_ISSUER_NNS_MAP = {
+  '93600002': 'BRI',
+  '93600008': 'Mandiri',
+  '93600009': 'BNI',
+  '93600011': 'Danamon',
+  '93600013': 'Permata',
+  '93600014': 'BCA',
+  '93600022': 'CIMB Niaga',
+  '93600451': 'BSI',
+  '93600535': 'SeaBank',
+  '93600911': 'LinkAja',
+  '93600912': 'OVO',
+  '93600914': 'GoPay',
+  '93600915': 'DANA',
+  '93600918': 'ShopeePay'
+};
+
+function resolveQrisIssuerName(nnsCode) {
+  const code = String(nnsCode || '').trim();
+  if (!code) return 'QRIS';
+  const label = QRIS_ISSUER_NNS_MAP[code];
+  return label ? ('QRIS ' + label + ' (' + code + ')') : ('QRIS NNS ' + code);
+}
+
+function parseCsvLine_(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * Parses ShopeePay Merchant Settlement Report CSV attachments.
+ * Extracts only incoming QRIS 'Payment' rows and skips 'Withdrawal' / non-payment rows.
+ * Returns null if rawText is not a ShopeePay settlement CSV.
+ */
+function parseShopeePaySettlementCsv(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!text) return null;
+
+  const lines = text.split(/\r?\n/).filter(function (l) { return l.trim() !== ''; });
+  if (lines.length < 2) return null;
+
+  const headers = parseCsvLine_(lines[0]).map(function (h) { return h.trim().toLowerCase(); });
+  const typeIdx = headers.indexOf('transaction type');
+  const amtIdx = headers.indexOf('transaction amount');
+  const timeIdx = headers.indexOf('create time');
+  if (typeIdx === -1 || amtIdx === -1 || timeIdx === -1) return null;
+
+  const idIdx = headers.indexOf('transaction id');
+  const issuerIdx = headers.indexOf('issuer identifier');
+  const methodIdx = headers.indexOf('payment method');
+
+  const payments = [];
+  let skippedNonPayment = 0;
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvLine_(lines[i]);
+    const txType = String(cols[typeIdx] || '').trim().toLowerCase();
+    if (txType !== 'payment') {
+      skippedNonPayment++;
+      continue;
+    }
+
+    const amount = Math.round(Number(String(cols[amtIdx] || '').replace(/,/g, '').trim()) || 0);
+    if (amount <= 0) continue;
+
+    const rawTime = String(cols[timeIdx] || '').trim();
+    // ShopeePay Settlement Create Time is WIB (UTC+7); attach +07:00 when no offset is present.
+    const isoTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(rawTime)
+      ? rawTime.replace(' ', 'T') + '+07:00'
+      : rawTime;
+    const txnId = idIdx !== -1 ? String(cols[idIdx] || '').trim() : '';
+    const issuerId = issuerIdx !== -1 ? String(cols[issuerIdx] || '').trim() : '';
+    const method = methodIdx !== -1 ? String(cols[methodIdx] || '').trim() : 'QRIS';
+    const issuerLabel = resolveQrisIssuerName(issuerId);
+
+    payments.push({
+      txn_id: txnId,
+      amount: amount,
+      txn_time: isoTime,
+      issuer_id: issuerId,
+      payment_method: method || 'QRIS',
+      sender_name: issuerLabel + (txnId ? ' [TXN:' + txnId + ']' : '')
+    });
+  }
+
+  return {
+    is_settlement_csv: true,
+    payments: payments,
+    skipped_non_payment: skippedNonPayment
+  };
+}
+
 /**
  * Evaluates a parsed email mutation against ORDERS using the 6-branch reconciliation rules.
  */
@@ -478,6 +589,28 @@ function matchBankMutation(mutation, orders, now) {
     return String(o.status || '').toUpperCase().trim() === 'EXPIRED';
   });
   if (expiredMatches.length > 0) {
+    // H+1 settlement CSV arrives after 60-min expiry; auto-match if Create Time proves buyer paid on time.
+    const onTimeExpired = expiredMatches.filter(function (o) {
+      const expMs = new Date(o.expires_at).getTime();
+      const createdMs = o.created_at ? new Date(o.created_at).getTime() : NaN;
+      const afterStart = isNaN(createdMs) || safeEvalMs >= createdMs - 60000;
+      return !isNaN(expMs) && afterStart && safeEvalMs <= expMs;
+    });
+    if (onTimeExpired.length === 1) {
+      return {
+        match_status: 'MATCHED',
+        order_id: onTimeExpired[0].order_id,
+        recovered_from_expired: true,
+        note: 'Cocok H+1 Settlement: waktu transaksi (' + (mut.txn_time || '') + ') valid di dalam batas 60 menit.'
+      };
+    }
+    if (onTimeExpired.length > 1) {
+      return {
+        match_status: 'UNMATCHED',
+        order_id: '',
+        note: 'Ambigu H+1: ' + onTimeExpired.length + ' pesanan EXPIRED memiliki nominal & jendela waktu yang sama.'
+      };
+    }
     return {
       match_status: 'LATE_PAYMENT',
       order_id: expiredMatches[0].order_id,
@@ -510,6 +643,8 @@ if (typeof module !== 'undefined' && module.exports) {
     validateCheckoutPayload,
     verifyDkimHeader,
     parseBankEmail,
+    resolveQrisIssuerName,
+    parseShopeePaySettlementCsv,
     matchBankMutation
   };
 }
