@@ -98,6 +98,7 @@ function switchAdminTab_(tabKey) {
     { key: 'orders', btn: 'tabBtnOrders', panel: 'panelOrders' },
     { key: 'catalog', btn: 'tabBtnCatalog', panel: 'panelCatalog' },
     { key: 'reports', btn: 'tabBtnReports', panel: 'panelReports' },
+    { key: 'bi', btn: 'tabBtnBi', panel: 'panelBi' },
     { key: 'audit', btn: 'tabBtnAudit', panel: 'panelAudit' }
   ];
 
@@ -118,6 +119,7 @@ async function ensureTabLoaded_(tabKey, force) {
   else if (tabKey === 'orders') await loadOrdersTab_();
   else if (tabKey === 'catalog') await loadCatalogAdminTab_();
   else if (tabKey === 'reports') await loadReportsTab_();
+  else if (tabKey === 'bi') await loadBiTab_();
   else if (tabKey === 'audit') await loadAuditTab_();
 }
 
@@ -360,6 +362,131 @@ async function loadAuditTab_() {
   }
 }
 
+const biCharts = {};
+
+function renderBiChart_(canvasId, config) {
+  if (typeof window.Chart !== 'function') return;
+  const el = document.getElementById(canvasId);
+  if (!el) return;
+  if (biCharts[canvasId]) biCharts[canvasId].destroy();
+  biCharts[canvasId] = new window.Chart(el.getContext('2d'), config);
+}
+
+async function loadBiTab_() {
+  const stateBox = document.getElementById('biStateBox');
+  const metaBox = document.getElementById('biMetaBox');
+  const zoneBody = document.getElementById('biZoneTableBody');
+
+  stateBox.hidden = false;
+  stateBox.className = 'state-box';
+  stateBox.innerText = 'Memuat metrik Business Intelligence dari Data Mart Star Schema...';
+
+  try {
+    const res = await API.post('admin_bi_dashboard', { id_token: adminIdToken });
+    if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Gagal memuat dashboard BI.');
+    stateBox.hidden = true;
+
+    const k = res.kpis || {};
+    const rc = res.mart_row_counts || {};
+    const lastEtl = res.last_etl_at ? new Date(res.last_etl_at).toLocaleString('id-ID') : 'Belum pernah dijalankan';
+
+    metaBox.innerHTML = `
+      <div class="state-box" style="text-align:left; font-size:0.84rem;">
+        <strong>Status Data Mart (Star Schema):</strong> Terakhir ETL: <span class="mono">${escapeHtml(lastEtl)}</span> |
+        FACT_ORDER_SALES: <strong class="mono">${rc.fact_order_sales || 0}</strong> baris |
+        DIM_DATE: <strong class="mono">${rc.dim_date || 0}</strong> |
+        DIM_PRODUCT_VARIANT: <strong class="mono">${rc.dim_product_variant || 0}</strong> |
+        DIM_PAYMENT_CHANNEL: <strong class="mono">${rc.dim_payment_channel || 0}</strong>
+      </div>
+    `;
+
+    document.getElementById('biKpiConv').innerText = `${k.conversion_rate_pct || 0}%`;
+    document.getElementById('biKpiAov').innerText = k.formatted_aov || formatRupiahUi(k.aov || 0);
+    document.getElementById('biKpiSellThrough').innerText = `${k.sell_through_rate_pct || 0}%`;
+    document.getElementById('biKpiLag').innerText = `${k.avg_payment_lag_minutes || 0} mnt`;
+
+    const daily = res.daily_trend || [];
+    renderBiChart_('chartBiDaily', {
+      type: 'bar',
+      data: {
+        labels: daily.map((d) => d.full_date),
+        datasets: [{
+          label: 'Pendapatan Lunas (Rp)',
+          data: daily.map((d) => d.revenue),
+          backgroundColor: '#1e3a5f',
+          borderRadius: 4
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+    });
+
+    const variants = (res.variant_utilization || []).slice(0, 8);
+    renderBiChart_('chartBiVariants', {
+      type: 'bar',
+      data: {
+        labels: variants.map((v) => v.sku),
+        datasets: [{
+          label: 'Sell-Through (%)',
+          data: variants.map((v) => v.sell_through_pct),
+          backgroundColor: '#2d6a4f',
+          borderRadius: 4
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { x: { max: 100 } },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    const channels = res.channel_breakdown || [];
+    renderBiChart_('chartBiChannels', {
+      type: 'doughnut',
+      data: {
+        labels: channels.length ? channels.map((c) => c.issuer_name) : ['Belum ada transaksi lunas'],
+        datasets: [{
+          data: channels.length ? channels.map((c) => c.orders_count) : [1],
+          backgroundColor: ['#1e3a5f', '#2d6a4f', '#b45309', '#6d28d9', '#0f766e', '#9ca3af']
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    const funnel = res.funnel || [];
+    renderBiChart_('chartBiFunnel', {
+      type: 'bar',
+      data: {
+        labels: funnel.map((f) => f.label),
+        datasets: [{
+          label: 'Jumlah Pesanan',
+          data: funnel.map((f) => f.count),
+          backgroundColor: ['#1e3a5f', '#2d6a4f', '#0f766e', '#b91c1c'],
+          borderRadius: 4
+        }]
+      },
+      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+    });
+
+    const zones = res.zone_breakdown || [];
+    zoneBody.innerHTML = zones.length
+      ? zones.map((z) => `
+          <tr>
+            <td><strong>${escapeHtml(z.zone_name)}</strong></td>
+            <td class="mono">${escapeHtml(z.fulfillment_type)}</td>
+            <td class="mono">${z.orders_count}</td>
+            <td class="mono">${formatRupiahUi(z.revenue)}</td>
+          </tr>
+        `).join('')
+      : '<tr><td colspan="4">Belum ada pesanan lunas pada Data Mart. Klik Refresh Data Warehouse (ETL).</td></tr>';
+  } catch (err) {
+    stateBox.hidden = false;
+    stateBox.className = 'state-box is-error';
+    stateBox.innerText = err.message;
+  }
+}
+
 function openAdminModal_(title, fieldsHtml, onSubmit) {
   lastFocusedBeforeModal = document.activeElement;
   document.getElementById('adminModalTitle').innerText = title;
@@ -482,7 +609,26 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tabBtnOrders').addEventListener('click', () => switchAdminTab_('orders'));
   document.getElementById('tabBtnCatalog').addEventListener('click', () => switchAdminTab_('catalog'));
   document.getElementById('tabBtnReports').addEventListener('click', () => switchAdminTab_('reports'));
+  document.getElementById('tabBtnBi').addEventListener('click', () => switchAdminTab_('bi'));
   document.getElementById('tabBtnAudit').addEventListener('click', () => switchAdminTab_('audit'));
+
+  document.getElementById('btnRunWarehouseEtl').addEventListener('click', async () => {
+    const btn = document.getElementById('btnRunWarehouseEtl');
+    btn.disabled = true;
+    btn.innerText = 'Menjalankan ETL...';
+    try {
+      const res = await API.post('admin_run_etl', { id_token: adminIdToken });
+      if (!res || res.status !== 'ok') throw new Error((res && res.message) || 'Gagal menjalankan ETL.');
+      const bal = res.reconciliation && res.reconciliation.balanced ? 'BALANCED (OLTP = OLAP)' : 'PERLU CEK';
+      alert(`ETL Star Schema selesai.\nBaris Fakta: ${res.row_counts.fact_order_sales}\nStatus Rekonsiliasi: ${bal}`);
+      await loadBiTab_();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerText = 'Refresh Data Warehouse (ETL)';
+    }
+  });
 
   document.getElementById('mutStatusFilter').addEventListener('change', loadMutationsTab_);
   document.getElementById('orderStatusFilter').addEventListener('change', loadOrdersTab_);

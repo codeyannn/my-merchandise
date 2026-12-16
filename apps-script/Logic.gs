@@ -625,6 +625,411 @@ function matchBankMutation(mutation, orders, now) {
   };
 }
 
+var PAID_ORDER_STATUSES = {
+  PAID: true,
+  IN_PRODUCTION: true,
+  READY: true,
+  SHIPPED: true,
+  PICKED_UP: true,
+  COMPLETED: true
+};
+
+var ID_DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+/**
+ * Converts an ISO timestamp to a WIB (UTC+7) DIM_DATE record.
+ */
+function toWibDateDim_(isoString) {
+  const ms = new Date(isoString || '').getTime();
+  const baseMs = isNaN(ms) ? Date.now() : ms;
+  const wib = new Date(baseMs + 7 * 60 * 60 * 1000);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  const dow = wib.getUTCDay();
+
+  // ISO-like week number in WIB calendar
+  const jan1 = Date.UTC(yyyy, 0, 1);
+  const dayOfYear = Math.floor((Date.UTC(yyyy, wib.getUTCMonth(), wib.getUTCDate()) - jan1) / 86400000) + 1;
+  const weekOfYear = Math.ceil((dayOfYear + new Date(jan1).getUTCDay()) / 7);
+
+  return {
+    date_key: Number(String(yyyy) + mm + dd),
+    full_date: yyyy + '-' + mm + '-' + dd,
+    day_name: ID_DAY_NAMES[dow],
+    week_of_year: weekOfYear,
+    month: yyyy + '-' + mm,
+    is_weekend: dow === 0 || dow === 6
+  };
+}
+
+/**
+ * Transforms 3NF OLTP tables into a Kimball Star Schema Data Mart (1 Fact + 4 Dimensions).
+ */
+function buildStarSchemaDataMart(oltp) {
+  const src = oltp || {};
+  const orders = src.orders || [];
+  const orderItems = src.orderItems || [];
+  const variants = src.variants || [];
+  const products = src.products || [];
+  const zones = src.zones || [];
+  const mutations = src.mutations || [];
+
+  const prodById = {};
+  products.forEach(function (p) { prodById[p.product_id] = p; });
+
+  const dimVariant = variants.map(function (v) {
+    const p = prodById[v.product_id] || {};
+    return {
+      variant_key: String(v.variant_id || ''),
+      product_id: String(v.product_id || ''),
+      product_name: String(p.name || v.product_id || ''),
+      sku: String(v.sku || ''),
+      size: String(v.size || ''),
+      color: String(v.color || ''),
+      unit_price: Math.round(Number(v.price) || 0),
+      quota: Math.round(Number(v.quota) || 0)
+    };
+  });
+
+  const dimZone = zones.map(function (z) {
+    const isPickup = z.pickup_flag === true || String(z.pickup_flag).toUpperCase() === 'TRUE';
+    return {
+      zone_key: String(z.zone_id || ''),
+      zone_name: String(z.zone_name || ''),
+      fulfillment_type: isPickup ? 'PICKUP' : 'DELIVERY',
+      flat_fee: Math.round(Number(z.flat_fee) || 0)
+    };
+  });
+
+  const matchedMutByOrder = {};
+  mutations.forEach(function (m) {
+    if (String(m.match_status || '').toUpperCase().trim() === 'MATCHED' && m.order_id) {
+      if (!matchedMutByOrder[m.order_id]) matchedMutByOrder[m.order_id] = m;
+    }
+  });
+
+  const orderById = {};
+  let oltpPaidRevenue = 0;
+  orders.forEach(function (o) {
+    orderById[o.order_id] = o;
+    const st = String(o.status || '').toUpperCase().trim();
+    if (PAID_ORDER_STATUSES[st]) {
+      oltpPaidRevenue += Math.round(Number(o.expected_amount) || 0);
+    }
+  });
+
+  const dimDateMap = {};
+  const dimChannelMap = {};
+  const allocatedOrderIds = {};
+  const factRows = [];
+  let olapPaidRevenue = 0;
+
+  orderItems.forEach(function (it, idx) {
+    const ord = orderById[it.order_id];
+    if (!ord) return;
+
+    const st = String(ord.status || '').toUpperCase().trim();
+    const isPaid = Boolean(PAID_ORDER_STATUSES[st]);
+    const dateDim = toWibDateDim_(ord.created_at);
+    dimDateMap[dateDim.date_key] = dateDim;
+
+    let chKey = 'CH-UNPAID';
+    let issuerNns = '-';
+    let issuerName = 'Belum Dibayar';
+    let verMode = 'NONE';
+
+    const mut = matchedMutByOrder[ord.order_id];
+    if (mut) {
+      const sender = String(mut.sender_name || '');
+      const nnsMatch = sender.match(/\((\d{8})\)/);
+      issuerNns = nnsMatch ? nnsMatch[1] : 'UNKNOWN';
+      issuerName = nnsMatch ? resolveQrisIssuerName(issuerNns) : (sender.split('[')[0].trim() || 'QRIS / Bank');
+      verMode = String(mut.matched_by || '').toUpperCase() === 'SYSTEM_MAIL' ? 'AUTO_DKIM_CSV' : 'MANUAL_MATCH';
+      chKey = 'CH-' + issuerNns + '-' + verMode;
+    } else if (isPaid) {
+      chKey = 'CH-MANUAL-ADMIN';
+      issuerNns = '-';
+      issuerName = 'Konfirmasi Manual Admin';
+      verMode = 'MANUAL_ADMIN';
+    }
+    dimChannelMap[chKey] = {
+      channel_key: chKey,
+      issuer_nns: issuerNns,
+      issuer_name: issuerName,
+      verification_mode: verMode
+    };
+
+    // Allocate order-level shipping_fee and unique_code to the first item so SUM() reconciles 100% with ORDERS.
+    const isFirstItem = !allocatedOrderIds[ord.order_id];
+    allocatedOrderIds[ord.order_id] = true;
+    const shipAlloc = isFirstItem ? Math.round(Number(ord.shipping_fee) || 0) : 0;
+    const codeAlloc = isFirstItem ? Math.round(Number(ord.unique_code) || 0) : 0;
+
+    const qty = Math.round(Number(it.qty) || 0);
+    const unitPrice = Math.round(Number(it.unit_price) || 0);
+    const grossRev = Math.round(Number(it.line_total) || qty * unitPrice);
+
+    let lagMin = '';
+    if (isPaid && ord.created_at && ord.paid_at) {
+      const cMs = new Date(ord.created_at).getTime();
+      const pMs = new Date(ord.paid_at).getTime();
+      if (!isNaN(cMs) && !isNaN(pMs)) {
+        lagMin = Math.max(0, Math.round((pMs - cMs) / 60000));
+      }
+    }
+
+    if (isPaid) {
+      olapPaidRevenue += grossRev + shipAlloc + codeAlloc;
+    }
+
+    factRows.push({
+      fact_id: 'FCT-' + String(idx + 1).padStart(5, '0'),
+      order_id: String(ord.order_id || ''),
+      order_item_id: String(it.order_item_id || ''),
+      date_key: dateDim.date_key,
+      variant_key: String(it.variant_id || ''),
+      zone_key: String(ord.zone_id || ''),
+      channel_key: chKey,
+      order_status: st,
+      is_paid: isPaid,
+      qty: qty,
+      unit_price: unitPrice,
+      gross_revenue: grossRev,
+      shipping_alloc: shipAlloc,
+      unique_code_alloc: codeAlloc,
+      payment_lag_minutes: lagMin
+    });
+  });
+
+  const dimDate = Object.keys(dimDateMap)
+    .map(function (k) { return dimDateMap[k]; })
+    .sort(function (a, b) { return a.date_key - b.date_key; });
+
+  const dimChannel = Object.keys(dimChannelMap)
+    .map(function (k) { return dimChannelMap[k]; })
+    .sort(function (a, b) { return a.channel_key.localeCompare(b.channel_key); });
+
+  return {
+    dim_date: dimDate,
+    dim_product_variant: dimVariant,
+    dim_shipping_zone: dimZone,
+    dim_payment_channel: dimChannel,
+    fact_order_sales: factRows,
+    reconciliation: {
+      oltp_item_count: orderItems.length,
+      fact_row_count: factRows.length,
+      oltp_paid_revenue: oltpPaidRevenue,
+      olap_paid_revenue: olapPaidRevenue,
+      balanced: orderItems.length === factRows.length && oltpPaidRevenue === olapPaidRevenue
+    }
+  };
+}
+
+/**
+ * Computes Business Intelligence KPIs and chart series strictly from Star Schema Data Mart tables.
+ */
+function computeBiMetrics(mart) {
+  const m = mart || {};
+  const dimDate = m.dim_date || [];
+  const dimVariant = m.dim_product_variant || [];
+  const dimZone = m.dim_shipping_zone || [];
+  const dimChannel = m.dim_payment_channel || [];
+  const facts = m.fact_order_sales || [];
+
+  const dateByKey = {};
+  dimDate.forEach(function (d) { dateByKey[String(d.date_key)] = d; });
+  const zoneByKey = {};
+  dimZone.forEach(function (z) { zoneByKey[String(z.zone_key)] = z; });
+  const channelByKey = {};
+  dimChannel.forEach(function (c) { channelByKey[String(c.channel_key)] = c; });
+
+  const allOrders = {};
+  const paidOrders = {};
+  const completedOrders = {};
+  const droppedOrders = {};
+
+  let totalGrossRevenue = 0;
+  let totalExpectedRevenue = 0;
+  let totalQtySold = 0;
+  let lagSum = 0;
+  let lagCount = 0;
+
+  const dailyMap = {};
+  const variantSoldMap = {};
+  const channelAgg = {};
+  const zoneAgg = {};
+
+  facts.forEach(function (f) {
+    const oid = String(f.order_id || '');
+    const st = String(f.order_status || '').toUpperCase().trim();
+    const isPaid = f.is_paid === true || String(f.is_paid).toUpperCase() === 'TRUE';
+    const qty = Math.round(Number(f.qty) || 0);
+    const gross = Math.round(Number(f.gross_revenue) || 0);
+    const expected = gross + Math.round(Number(f.shipping_alloc) || 0) + Math.round(Number(f.unique_code_alloc) || 0);
+    const dKey = String(f.date_key || '');
+
+    const isNewOrder = !allOrders[oid];
+    allOrders[oid] = st;
+    if (isPaid) paidOrders[oid] = true;
+    if (st === 'COMPLETED') completedOrders[oid] = true;
+    if (st === 'EXPIRED' || st === 'CANCELLED' || st === 'REFUNDED') droppedOrders[oid] = true;
+
+    if (!dailyMap[dKey]) {
+      const dd = dateByKey[dKey] || {};
+      dailyMap[dKey] = {
+        date_key: Number(dKey) || 0,
+        full_date: dd.full_date || dKey,
+        day_name: dd.day_name || '',
+        _orders: {},
+        _paidOrders: {},
+        qty_sold: 0,
+        revenue: 0
+      };
+    }
+    dailyMap[dKey]._orders[oid] = true;
+
+    if (isPaid) {
+      totalGrossRevenue += gross;
+      totalExpectedRevenue += expected;
+      totalQtySold += qty;
+      dailyMap[dKey]._paidOrders[oid] = true;
+      dailyMap[dKey].qty_sold += qty;
+      dailyMap[dKey].revenue += expected;
+
+      if (isNewOrder && f.payment_lag_minutes !== '' && f.payment_lag_minutes !== null && f.payment_lag_minutes !== undefined) {
+        const lagVal = Number(f.payment_lag_minutes);
+        if (!isNaN(lagVal)) {
+          lagSum += lagVal;
+          lagCount++;
+        }
+      }
+
+      const vk = String(f.variant_key || '');
+      if (!variantSoldMap[vk]) variantSoldMap[vk] = { qty: 0, revenue: 0 };
+      variantSoldMap[vk].qty += qty;
+      variantSoldMap[vk].revenue += gross;
+
+      const ck = String(f.channel_key || '');
+      if (!channelAgg[ck]) {
+        const ch = channelByKey[ck] || {};
+        channelAgg[ck] = {
+          channel_key: ck,
+          issuer_name: ch.issuer_name || ck,
+          verification_mode: ch.verification_mode || 'UNKNOWN',
+          _orders: {},
+          revenue: 0
+        };
+      }
+      channelAgg[ck]._orders[oid] = true;
+      channelAgg[ck].revenue += expected;
+
+      const zk = String(f.zone_key || '');
+      if (!zoneAgg[zk]) {
+        const zn = zoneByKey[zk] || {};
+        zoneAgg[zk] = {
+          zone_key: zk,
+          zone_name: zn.zone_name || zk,
+          fulfillment_type: zn.fulfillment_type || 'DELIVERY',
+          _orders: {},
+          revenue: 0
+        };
+      }
+      zoneAgg[zk]._orders[oid] = true;
+      zoneAgg[zk].revenue += expected;
+    }
+  });
+
+  const totalOrdersCount = Object.keys(allOrders).length;
+  const paidOrdersCount = Object.keys(paidOrders).length;
+  const completedOrdersCount = Object.keys(completedOrders).length;
+  const droppedOrdersCount = Object.keys(droppedOrders).length;
+
+  let totalQuota = 0;
+  const variantUtilization = dimVariant.map(function (v) {
+    const quota = Math.round(Number(v.quota) || 0);
+    totalQuota += quota;
+    const sold = variantSoldMap[v.variant_key] || { qty: 0, revenue: 0 };
+    const pct = quota > 0 ? Math.round((sold.qty / quota) * 1000) / 10 : 0;
+    return {
+      variant_key: v.variant_key,
+      sku: v.sku,
+      product_name: v.product_name,
+      size: v.size,
+      color: v.color,
+      quota: quota,
+      qty_sold: sold.qty,
+      revenue: sold.revenue,
+      sell_through_pct: pct
+    };
+  }).sort(function (a, b) { return b.sell_through_pct - a.sell_through_pct || b.qty_sold - a.qty_sold; });
+
+  const dailyTrend = Object.keys(dailyMap)
+    .map(function (k) {
+      const d = dailyMap[k];
+      return {
+        date_key: d.date_key,
+        full_date: d.full_date,
+        day_name: d.day_name,
+        orders_count: Object.keys(d._orders).length,
+        paid_orders_count: Object.keys(d._paidOrders).length,
+        qty_sold: d.qty_sold,
+        revenue: d.revenue
+      };
+    })
+    .sort(function (a, b) { return a.date_key - b.date_key; });
+
+  const channelBreakdown = Object.keys(channelAgg).map(function (k) {
+    const c = channelAgg[k];
+    return {
+      channel_key: c.channel_key,
+      issuer_name: c.issuer_name,
+      verification_mode: c.verification_mode,
+      orders_count: Object.keys(c._orders).length,
+      revenue: c.revenue
+    };
+  }).sort(function (a, b) { return b.revenue - a.revenue; });
+
+  const zoneBreakdown = Object.keys(zoneAgg).map(function (k) {
+    const z = zoneAgg[k];
+    return {
+      zone_key: z.zone_key,
+      zone_name: z.zone_name,
+      fulfillment_type: z.fulfillment_type,
+      orders_count: Object.keys(z._orders).length,
+      revenue: z.revenue
+    };
+  }).sort(function (a, b) { return b.revenue - a.revenue; });
+
+  return {
+    kpis: {
+      total_orders: totalOrdersCount,
+      paid_orders: paidOrdersCount,
+      completed_orders: completedOrdersCount,
+      conversion_rate_pct: totalOrdersCount > 0 ? Math.round((paidOrdersCount / totalOrdersCount) * 1000) / 10 : 0,
+      total_gross_revenue: totalGrossRevenue,
+      total_expected_revenue: totalExpectedRevenue,
+      formatted_expected_revenue: formatRupiah(totalExpectedRevenue),
+      aov: paidOrdersCount > 0 ? Math.round(totalExpectedRevenue / paidOrdersCount) : 0,
+      formatted_aov: formatRupiah(paidOrdersCount > 0 ? Math.round(totalExpectedRevenue / paidOrdersCount) : 0),
+      total_qty_sold: totalQtySold,
+      total_quota: totalQuota,
+      sell_through_rate_pct: totalQuota > 0 ? Math.round((totalQtySold / totalQuota) * 1000) / 10 : 0,
+      avg_payment_lag_minutes: lagCount > 0 ? Math.round((lagSum / lagCount) * 10) / 10 : 0
+    },
+    daily_trend: dailyTrend,
+    variant_utilization: variantUtilization,
+    channel_breakdown: channelBreakdown,
+    zone_breakdown: zoneBreakdown,
+    funnel: [
+      { stage: 'CHECKOUT', label: 'Total Checkout', count: totalOrdersCount },
+      { stage: 'PAID', label: 'Lunas (PAID+)', count: paidOrdersCount },
+      { stage: 'COMPLETED', label: 'Selesai (COMPLETED)', count: completedOrdersCount },
+      { stage: 'DROPPED', label: 'Batal / Kedaluwarsa', count: droppedOrdersCount }
+    ]
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     ORDER_STATUS_LIST,
@@ -645,6 +1050,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseBankEmail,
     resolveQrisIssuerName,
     parseShopeePaySettlementCsv,
-    matchBankMutation
+    matchBankMutation,
+    buildStarSchemaDataMart,
+    computeBiMetrics
   };
 }

@@ -39,6 +39,7 @@ function createHarness(opts = {}) {
       getLastRow: () => rows.length,
       getLastColumn: () => rows.reduce((m, r) => Math.max(m, r.length), 0),
       setFrozenRows: () => {},
+      clearContents: () => { rows.length = 0; },
       getDataRange: () => ({ getValues: () => rows.map((r) => [...r]) }),
       getRange: (sr, sc, nr = 1, nc = 1) => ({
         getValues: () => {
@@ -152,7 +153,7 @@ function createHarness(opts = {}) {
   };
 
   vm.createContext(sandbox);
-  const files = ['Setup.gs', 'Logic.gs', 'Auth.gs', 'AuditLog.gs', 'Catalog.gs', 'Orders.gs', 'MailIngest.gs', 'Reconcile.gs', 'Fulfillment.gs', 'Reports.gs', 'Code.gs', 'Tests.gs'];
+  const files = ['Setup.gs', 'Logic.gs', 'Auth.gs', 'AuditLog.gs', 'Catalog.gs', 'Orders.gs', 'MailIngest.gs', 'Reconcile.gs', 'Fulfillment.gs', 'Reports.gs', 'Warehouse.gs', 'Code.gs', 'Tests.gs'];
   files.forEach((f) => {
     const code = fs.readFileSync(path.join(GAS_DIR, f), 'utf8');
     vm.runInContext(code, sandbox, { filename: f });
@@ -504,6 +505,71 @@ test('Buyer "Sudah Bayar" notifies admin (rate-limited) & status transitions not
   assert.strictEqual(buyerEmails.length, 5);
   assert.ok(buyerEmails[0].subject.includes('PAID') || buyerEmails[0].subject.includes('Pembayaran Terkonfirmasi'));
   assert.ok(buyerEmails[4].subject.includes('Selesai'));
+});
+
+test('DW & BI: Star Schema ETL refresh, idempotency, OLTP-vs-OLAP balance, and Admin BI endpoint', () => {
+  const h = createHarness();
+  h.registerOAuth('tok_admin', { sub: 'adm', email: 'bendahara@merch.upi.edu', name: 'Bendahara' });
+
+  // Auth fail-closed check
+  assert.strictEqual(h.post({ action: 'admin_run_etl', id_token: 'bad_tok' }).status, 'error');
+  assert.strictEqual(h.post({ action: 'admin_bi_dashboard', id_token: 'bad_tok' }).status, 'error');
+
+  // Create 2 orders: 1 multi-item paid via admin, 1 pending
+  const ord1 = h.post({
+    action: 'create_order',
+    customer: { full_name: 'Nadia', whatsapp: '081200001111', email: 'nadia@upi.edu', address: 'Jl. Setiabudhi No. 229, Bandung' },
+    zone_id: 'ZON-01',
+    items: [{ variant_id: 'VAR-001', qty: 1 }, { variant_id: 'VAR-009', qty: 2 }],
+    consent_pdp: true
+  });
+  const ord2 = h.post({
+    action: 'create_order',
+    customer: { full_name: 'Rafi', whatsapp: '081200002222', email: 'rafi@upi.edu', address: 'Ambil di Event' },
+    zone_id: 'ZON-04',
+    items: [{ variant_id: 'VAR-009', qty: 1 }],
+    consent_pdp: true
+  });
+  assert.strictEqual(ord1.status, 'ok');
+  assert.strictEqual(ord2.status, 'ok');
+
+  const payRes = h.post({
+    action: 'admin_update_fulfillment',
+    id_token: 'tok_admin',
+    order_id: ord1.order_id,
+    next_status: 'PAID',
+    reason: 'Verifikasi manual bendahara'
+  });
+  assert.strictEqual(payRes.status, 'ok');
+
+  // Run ETL twice to verify idempotency (no duplicate fact rows)
+  const etl1 = h.post({ action: 'admin_run_etl', id_token: 'tok_admin' });
+  assert.strictEqual(etl1.status, 'ok');
+  assert.strictEqual(etl1.reconciliation.balanced, true);
+  assert.strictEqual(etl1.row_counts.fact_order_sales, 3);
+  assert.strictEqual(etl1.reconciliation.olap_paid_revenue, ord1.expected_amount);
+
+  const etl2 = h.post({ action: 'admin_run_etl', id_token: 'tok_admin' });
+  assert.strictEqual(etl2.status, 'ok');
+  assert.strictEqual(etl2.row_counts.fact_order_sales, 3);
+
+  // Query BI Dashboard strictly from Star Schema sheets
+  const bi = h.post({ action: 'admin_bi_dashboard', id_token: 'tok_admin' });
+  assert.strictEqual(bi.status, 'ok');
+  assert.ok(bi.last_etl_at);
+  assert.strictEqual(bi.kpis.total_orders, 2);
+  assert.strictEqual(bi.kpis.paid_orders, 1);
+  assert.strictEqual(bi.kpis.conversion_rate_pct, 50);
+  assert.strictEqual(bi.kpis.total_expected_revenue, ord1.expected_amount);
+  assert.strictEqual(bi.kpis.total_qty_sold, 3);
+  assert.strictEqual(bi.channel_breakdown.length, 1);
+  assert.strictEqual(bi.channel_breakdown[0].verification_mode, 'MANUAL_ADMIN');
+  assert.strictEqual(bi.zone_breakdown.length, 1);
+  assert.strictEqual(bi.zone_breakdown[0].zone_name, 'Jabodetabek');
+
+  // Verify ETL_REFRESH logged in AUDIT_LOG
+  const etlLogs = h.sheets.AUDIT_LOG._rows.filter((r) => r[2] === 'ETL_REFRESH');
+  assert.ok(etlLogs.length >= 2);
 });
 
 console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);

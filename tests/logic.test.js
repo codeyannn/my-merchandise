@@ -21,7 +21,9 @@ const {
   parseBankEmail,
   resolveQrisIssuerName,
   parseShopeePaySettlementCsv,
-  matchBankMutation
+  matchBankMutation,
+  buildStarSchemaDataMart,
+  computeBiMetrics
 } = require('../apps-script/Logic.gs');
 
 let passed = 0;
@@ -263,6 +265,60 @@ test('ShopeePay Settlement Report CSV parser & H+1 EXPIRED on-time recovery', ()
   // Truly late payment (paid after expires_at) stays LATE_PAYMENT
   const lateMatch = matchBankMutation({ dkim_valid: true, amount: 1002, txn_time: '2026-12-02T13:00:00+07:00' }, h1Orders);
   assert.strictEqual(lateMatch.match_status, 'LATE_PAYMENT');
+});
+
+test('Star Schema ETL & BI KPIs reconcile 100% with OLTP without multi-item double counting', () => {
+  const mart = buildStarSchemaDataMart({
+    products: [
+      { product_id: 'PRD-1', name: 'Kaos Merch' },
+      { product_id: 'PRD-2', name: 'Sticker Pack' }
+    ],
+    variants: [
+      { variant_id: 'VAR-1', product_id: 'PRD-1', sku: 'KAOS-L', size: 'L', color: 'Navy', price: 100000, quota: 10 },
+      { variant_id: 'VAR-2', product_id: 'PRD-2', sku: 'STK-ALL', size: 'All', color: 'Mix', price: 25000, quota: 20 }
+    ],
+    zones: [
+      { zone_id: 'ZON-1', zone_name: 'Jabodetabek', pickup_flag: false, flat_fee: 15000 },
+      { zone_id: 'ZON-2', zone_name: 'Ambil di Event', pickup_flag: true, flat_fee: 0 }
+    ],
+    orders: [
+      {
+        order_id: 'ORD-1', zone_id: 'ZON-1', subtotal: 125000, shipping_fee: 15000, unique_code: 12,
+        expected_amount: 140012, status: 'COMPLETED',
+        created_at: '2026-12-02T03:00:00.000Z', paid_at: '2026-12-02T03:45:00.000Z'
+      },
+      {
+        order_id: 'ORD-2', zone_id: 'ZON-2', subtotal: 25000, shipping_fee: 0, unique_code: 3,
+        expected_amount: 25003, status: 'EXPIRED',
+        created_at: '2026-12-03T04:00:00.000Z', paid_at: ''
+      }
+    ],
+    orderItems: [
+      { order_item_id: 'ITM-1', order_id: 'ORD-1', variant_id: 'VAR-1', qty: 1, unit_price: 100000, line_total: 100000 },
+      { order_item_id: 'ITM-2', order_id: 'ORD-1', variant_id: 'VAR-2', qty: 1, unit_price: 25000, line_total: 25000 },
+      { order_item_id: 'ITM-3', order_id: 'ORD-2', variant_id: 'VAR-2', qty: 1, unit_price: 25000, line_total: 25000 }
+    ],
+    mutations: [
+      { mutation_id: 'MUT-1', order_id: 'ORD-1', match_status: 'MATCHED', sender_name: 'QRIS GoPay (93600914) [TXN:1]', matched_by: 'SYSTEM_MAIL' }
+    ]
+  });
+
+  assert.strictEqual(mart.reconciliation.balanced, true);
+  assert.strictEqual(mart.reconciliation.oltp_paid_revenue, 140012);
+  assert.strictEqual(mart.reconciliation.olap_paid_revenue, 140012);
+  assert.strictEqual(mart.fact_order_sales.length, 3);
+  assert.strictEqual(mart.dim_date.length, 2);
+  assert.strictEqual(mart.dim_payment_channel.length, 2);
+
+  const bi = computeBiMetrics(mart);
+  assert.strictEqual(bi.kpis.total_orders, 2);
+  assert.strictEqual(bi.kpis.paid_orders, 1);
+  assert.strictEqual(bi.kpis.conversion_rate_pct, 50);
+  assert.strictEqual(bi.kpis.total_expected_revenue, 140012);
+  assert.strictEqual(bi.kpis.aov, 140012);
+  assert.strictEqual(bi.kpis.avg_payment_lag_minutes, 45);
+  assert.strictEqual(bi.channel_breakdown[0].issuer_name, 'QRIS GoPay (93600914)');
+  assert.strictEqual(bi.channel_breakdown[0].verification_mode, 'AUTO_DKIM_CSV');
 });
 
 console.log(`\nSummary: ${passed} Passed, ${failed} Failed`);

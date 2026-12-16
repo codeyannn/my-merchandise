@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700&family=Silkscreen:wght@400;700&display=swap">
   <link rel="stylesheet" href="css/style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Lewati ke konten utama</a>
@@ -92,6 +93,7 @@
         <button type="button" role="tab" id="tabBtnOrders" class="tab-btn" aria-selected="false" aria-controls="panelOrders">Pesanan &amp; Fulfillment</button>
         <button type="button" role="tab" id="tabBtnCatalog" class="tab-btn" aria-selected="false" aria-controls="panelCatalog">Katalog &amp; Kampanye</button>
         <button type="button" role="tab" id="tabBtnReports" class="tab-btn" aria-selected="false" aria-controls="panelReports">Laporan &amp; CSV</button>
+        <button type="button" role="tab" id="tabBtnBi" class="tab-btn" aria-selected="false" aria-controls="panelBi">BI &amp; Analitik</button>
         <button type="button" role="tab" id="tabBtnAudit" class="tab-btn" aria-selected="false" aria-controls="panelAudit">Audit Log</button>
       </div>
 
@@ -260,7 +262,72 @@
         </div>
       </section>
 
-      <!-- Tab 5: Audit Log -->
+      <!-- Tab 5: BI & Data Warehouse -->
+      <section id="panelBi" role="tabpanel" aria-labelledby="tabBtnBi" class="win-card" hidden>
+        <div class="win-bar">
+          <h2 class="win-title">DATA WAREHOUSE &amp; BUSINESS INTELLIGENCE</h2>
+          <button type="button" id="btnRunWarehouseEtl" class="btn btn-primary btn-sm">Refresh Data Warehouse (ETL)</button>
+        </div>
+        <div class="win-body">
+          <div id="biStateBox" class="state-box" hidden></div>
+          <div id="biMetaBox" style="margin-bottom: 16px;"></div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px;">
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: var(--surface);">
+              <div style="font-size: 0.78rem; color: var(--ink-secondary);">Conversion Rate (Lunas)</div>
+              <div id="biKpiConv" class="mono" style="font-size: 1.35rem; font-weight: 700;">0%</div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: var(--surface);">
+              <div style="font-size: 0.78rem; color: var(--ink-secondary);">Average Order Value (AOV)</div>
+              <div id="biKpiAov" class="mono" style="font-size: 1.35rem; font-weight: 700;">Rp 0</div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: var(--surface);">
+              <div style="font-size: 0.78rem; color: var(--ink-secondary);">Sell-Through Rate Kuota</div>
+              <div id="biKpiSellThrough" class="mono" style="font-size: 1.35rem; font-weight: 700;">0%</div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: var(--surface);">
+              <div style="font-size: 0.78rem; color: var(--ink-secondary);">Rata-Rata Waktu Pelunasan</div>
+              <div id="biKpiLag" class="mono" style="font-size: 1.35rem; font-weight: 700;">0 mnt</div>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 20px;">
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: #fff;">
+              <h3 style="margin-top: 0; font-size: 0.92rem;">Tren Pendapatan Harian (FACT_ORDER_SALES &times; DIM_DATE)</h3>
+              <div style="position: relative; height: 220px;"><canvas id="chartBiDaily"></canvas></div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: #fff;">
+              <h3 style="margin-top: 0; font-size: 0.92rem;">Utilisasi Kuota per Varian (Sell-Through %)</h3>
+              <div style="position: relative; height: 220px;"><canvas id="chartBiVariants"></canvas></div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: #fff;">
+              <h3 style="margin-top: 0; font-size: 0.92rem;">Distribusi Kanal Pembayaran (DIM_PAYMENT_CHANNEL)</h3>
+              <div style="position: relative; height: 220px;"><canvas id="chartBiChannels"></canvas></div>
+            </div>
+            <div style="border: 1.5px solid var(--border); border-radius: 6px; padding: 12px; background: #fff;">
+              <h3 style="margin-top: 0; font-size: 0.92rem;">Order Conversion Funnel</h3>
+              <div style="position: relative; height: 220px;"><canvas id="chartBiFunnel"></canvas></div>
+            </div>
+          </div>
+
+          <h3>Ringkasan Zona Pengiriman (DIM_SHIPPING_ZONE)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Zona Pengiriman</th>
+                  <th>Tipe Pemenuhan</th>
+                  <th>Pesanan Lunas</th>
+                  <th>Total Pendapatan</th>
+                </tr>
+              </thead>
+              <tbody id="biZoneTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 6: Audit Log -->
       <section id="panelAudit" role="tabpanel" aria-labelledby="tabBtnAudit" class="win-card" hidden>
         <div class="win-bar">
           <h2 class="win-title">JEJAK AUDIT (APPEND-ONLY)</h2>

@@ -17,7 +17,12 @@ var SHEET_NAMES = {
   SHIPMENTS: 'SHIPMENTS',
   BANK_EMAILS: 'BANK_EMAILS',
   BANK_MUTATIONS: 'BANK_MUTATIONS',
-  AUDIT_LOG: 'AUDIT_LOG'
+  AUDIT_LOG: 'AUDIT_LOG',
+  DIM_DATE: 'DIM_DATE',
+  DIM_PRODUCT_VARIANT: 'DIM_PRODUCT_VARIANT',
+  DIM_SHIPPING_ZONE: 'DIM_SHIPPING_ZONE',
+  DIM_PAYMENT_CHANNEL: 'DIM_PAYMENT_CHANNEL',
+  FACT_ORDER_SALES: 'FACT_ORDER_SALES'
 };
 
 var SCHEMA_HEADERS = {
@@ -33,7 +38,12 @@ var SCHEMA_HEADERS = {
   SHIPMENTS: ['shipment_id', 'order_id', 'fulfillment_method', 'courier', 'tracking_no', 'shipped_at', 'picked_up_at'],
   BANK_EMAILS: ['email_row_id', 'message_id', 'received_at', 'from_header', 'subject', 'raw_body', 'auth_results', 'dkim_pass', 'is_test', 'processed'],
   BANK_MUTATIONS: ['mutation_id', 'email_row_id', 'amount', 'txn_time', 'sender_name', 'match_status', 'order_id', 'matched_by', 'note'],
-  AUDIT_LOG: ['audit_id', 'actor', 'action', 'entity', 'entity_id', 'old_value', 'new_value', 'reason', 'created_at']
+  AUDIT_LOG: ['audit_id', 'actor', 'action', 'entity', 'entity_id', 'old_value', 'new_value', 'reason', 'created_at'],
+  DIM_DATE: ['date_key', 'full_date', 'day_name', 'week_of_year', 'month', 'is_weekend'],
+  DIM_PRODUCT_VARIANT: ['variant_key', 'product_id', 'product_name', 'sku', 'size', 'color', 'unit_price', 'quota'],
+  DIM_SHIPPING_ZONE: ['zone_key', 'zone_name', 'fulfillment_type', 'flat_fee'],
+  DIM_PAYMENT_CHANNEL: ['channel_key', 'issuer_nns', 'issuer_name', 'verification_mode'],
+  FACT_ORDER_SALES: ['fact_id', 'order_id', 'order_item_id', 'date_key', 'variant_key', 'zone_key', 'channel_key', 'order_status', 'is_paid', 'qty', 'unit_price', 'gross_revenue', 'shipping_alloc', 'unique_code_alloc', 'payment_lag_minutes']
 };
 
 /**
@@ -81,6 +91,17 @@ function appendRowsBatch_(sheet, rows) {
   const startRow = sheet.getLastRow() + 1;
   const colCount = rows[0].length;
   sheet.getRange(startRow, 1, rows.length, colCount).setValues(rows);
+}
+
+/**
+ * Replaces a sheet's contents atomically with headers + rows in one batch write.
+ */
+function replaceSheetRecords_(sheet, headers, rows) {
+  if (!sheet || !Array.isArray(headers) || headers.length === 0) return;
+  sheet.clearContents();
+  const matrix = [headers].concat(rows || []);
+  sheet.getRange(1, 1, matrix.length, headers.length).setValues(matrix);
+  sheet.setFrozenRows(1);
 }
 
 /**

@@ -101,6 +101,12 @@ function doPost(e) {
     if (action === 'admin_get_reports') {
       return jsonResponse_(getAdminReports(idToken, body.report_type));
     }
+    if (action === 'admin_run_etl') {
+      return jsonResponse_(runWarehouseEtlAdmin(idToken));
+    }
+    if (action === 'admin_bi_dashboard') {
+      return jsonResponse_(getAdminBiDashboard(idToken));
+    }
     if (action === 'admin_audit_logs') {
       return jsonResponse_(getAuditLogsAdmin(idToken, body.limit, body.offset));
     }
