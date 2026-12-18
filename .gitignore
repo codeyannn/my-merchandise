@@ -14,3 +14,9 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# Unpublished journal manuscript & templates (prevent Turnitin self-match)
+*Paper_SNATi*
+Template_SNATi*
+*.docx
+*.pdf
